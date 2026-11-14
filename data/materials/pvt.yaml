@@ -1,0 +1,7 @@
+# Polyvinyltoluene scintillator base. Density 1.023 g/cm3 is the Eljen EJ-200 / BC-408 class value
+# (manufacturer datasheets); composition approximated as the vinyltoluene monomer C9H10.
+name: pvt
+scintillator: true
+density_g_cm3: 1.023
+components:
+  - {formula: C9H10, mass_fraction: 1.0}

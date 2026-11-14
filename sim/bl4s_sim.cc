@@ -6,15 +6,16 @@
 #include <iostream>
 
 int main(int argc, char** argv) {
-  if (argc != 2) {
-    std::cerr << "usage: bl4s_sim <macro>" << std::endl;
+  if (argc != 3) {
+    std::cerr << "usage: bl4s_sim <geometry.json> <macro>" << std::endl;
     return 2;
   }
   auto* rm = G4RunManagerFactory::CreateRunManager(G4RunManagerType::Default);
-  rm->SetUserInitialization(new DetectorConstruction());
+  auto* det = new DetectorConstruction(argv[1]);
+  rm->SetUserInitialization(det);
   rm->SetUserInitialization(new FTFP_BERT(0));
-  rm->SetUserInitialization(new ActionInitialization());
-  G4UImanager::GetUIpointer()->ApplyCommand(std::string("/control/execute ") + argv[1]);
+  rm->SetUserInitialization(new ActionInitialization(det));
+  G4UImanager::GetUIpointer()->ApplyCommand(std::string("/control/execute ") + argv[2]);
   delete rm;
   return 0;
 }

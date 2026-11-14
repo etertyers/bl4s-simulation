@@ -1,22 +1,16 @@
-import subprocess
 from pathlib import Path
 
 import numpy as np
-import pytest
 import uproot
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = ROOT / "build" / "bl4s_sim"
 
 
 def run_sim(tmp_path: Path) -> np.ndarray:
-    if not BIN.exists():
-        pytest.fail(f"{BIN} missing: build first (cmake --build build -j)")
-    mac = tmp_path / "run.mac"
-    mac.write_text((ROOT / "sim" / "run.mac").read_text())
-    r = subprocess.run([str(BIN), "run.mac"], cwd=tmp_path, capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr[-500:]
-    with uproot.open(tmp_path / "edep.root") as f:
+    from bl4s.runner import run
+
+    out = run(ROOT / "configs" / "baseline.yaml", out_root=tmp_path)
+    with uproot.open(out / "edep.root") as f:
         t = f["events"].arrays(["event_id", "edep_MeV"], library="np")
     assert len(t["event_id"]) == 100
     return t["edep_MeV"]

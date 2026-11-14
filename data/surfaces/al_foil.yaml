@@ -1,0 +1,5 @@
+# UNIFIED surface preset (name recognised by config validation; optical parameters arrive in checkpoint 3).
+name: al_foil
+description: Aluminium foil, mostly specular metallic reflector
+model: unified
+finish: polishedbackpainted

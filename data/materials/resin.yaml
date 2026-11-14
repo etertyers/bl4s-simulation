@@ -1,0 +1,7 @@
+# APPROXIMATE, CONFIRM: cured bisphenol-A epoxy (DGEBA, C21H24O4), about 1.17 g/cm3.
+# The team has not fixed the casting resin yet; swap this file when they do.
+name: resin
+scintillator: true
+density_g_cm3: 1.17
+components:
+  - {formula: C21H24O4, mass_fraction: 1.0}

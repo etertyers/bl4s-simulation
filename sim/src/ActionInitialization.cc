@@ -10,5 +10,5 @@ void ActionInitialization::Build() const {
   SetUserAction(new RunAction());
   auto* ea = new EventAction();
   SetUserAction(ea);
-  SetUserAction(new SteppingAction(ea));
+  SetUserAction(new SteppingAction(ea, fDet));
 }
