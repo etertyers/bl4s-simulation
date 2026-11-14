@@ -1,0 +1,73 @@
+# PLAN: bl4s-simulation
+
+Each checkpoint = one Emdash task. Every checkpoint's done criteria also include: `pytest -q` passes, checkpoint plots in `docs/plots/`, **open a PR and notify**, then stop and report what changed and how it was verified.
+
+## 1. Environment and skeleton
+Goal: buildable Geant4 app and Python package on the sandbox Mac.
+Acceptance:
+- `environment.yml` (geant4, cmake, compilers, python 3.11, uproot, numpy, pandas, matplotlib, pydantic, pyyaml, pytest) creates the env from scratch.
+- `sim/` builds; `build/bl4s_sim run.mac` fires 100 muons (1 GeV) through a 50x50x10 mm polystyrene box, MT on, seed from macro, writes a ROOT ntuple of energy deposit per event.
+- `python -m bl4s --help` works; `.gitignore` covers build/, out/, *.root.
+- Test: mean energy deposit is in a physically sane range and the most probable value is roughly 1.5 to 2.5 MeV for 10 mm of plastic.
+Depends on: none.
+
+## 2. Config, validation and parametric geometry
+Goal: geometry and materials come entirely from YAML.
+Acceptance:
+- pydantic schema for geometry (slab, segments N x M, barrier thickness and gap, pad, SiPM size/positions, coupling layer), materials, surfaces, source, run (events, threads, seed).
+- Invalid configs (negative size, SiPM off the pad, overlapping parts, missing data file, unknown preset) are refused with a clear message; tests cover each.
+- `configs/baseline.yaml` reproduces the Onshape tile; Geant4 overlap check passes for baseline and a 2x1 segmented variant.
+- Material library files: polystyrene_ppo_popop (default), pvt, resin, with sources noted.
+Depends on: 1.
+
+## 3. Optical physics and photon recording
+Goal: scintillation light tracked to the SiPMs with origin tags.
+Acceptance:
+- G4OpticalPhysics with scintillation, Birks quenching, bulk absorption, Rayleigh; Cerenkov on but tagged.
+- UNIFIED surface presets (ptfe, esr, al_foil, tyvek, paper, bare) and the generic coupling layer applied from config.
+- Ntuple of photons reaching each SiPM: event, sipm, time, wavelength, origin segment, process, particle-leakage flag.
+- Tests: photons produced = yield x quenched energy within stats; perfectly absorbing barrier gives zero optical leakage; a centred hit on the baseline tile splits about 50/50 between the two SiPMs.
+Depends on: 2.
+
+## 4. Sources
+Goal: beam, cosmic and Sr-90 sources selectable in config.
+Acceptance:
+- Beam: particle, momentum, spot size, divergence, hit position.
+- Cosmic muons: cos^2 zenith distribution, sea-level spectrum approximation (documented).
+- Sr-90/Y-90 beta spectrum from a data file, source position and collimator radius.
+- Tests: generated distributions match their inputs (mean energy, angle) within tolerance.
+Depends on: 3.
+
+## 5. SiPM response and crosstalk analysis
+Goal: photoelectrons, threshold and the crosstalk matrix.
+Acceptance:
+- `data/sipm/onsemi_6mm.csv|yaml` default; PDE vs wavelength, fill factor, gain spread, dark count rate, internal crosstalk, afterpulsing probability, integration window, threshold.
+- `python -m bl4s analyse` outputs crosstalk matrix X(i->j) split into optical, particle, SiPM-internal and total with uncertainties, light yield (pe/MeV), pulse-height spectra; summary CSV.
+- Tests: zero PDE gives zero pe; internal crosstalk off makes that component zero; matrix diagonal is 1.
+Depends on: 4.
+
+## 6. Sweep runner
+Goal: scan any parameter and plot crosstalk vs it.
+Acceptance:
+- Sweep YAML lists parameter paths and values; runner makes one run per point, each with stored config, commit and seed; reruns are bit-identical.
+- Example sweeps: barrier preset, coupling index (air 1.0 to grease 1.46), hit position across the tile.
+- Baseline point runs 10,000 events in about 5 minutes or less; report the actual time.
+Depends on: 5.
+
+## 7. Event pictures
+Goal: static images of single events for the proposal.
+Acceptance:
+- Option to store trajectories for a few chosen events; Python renders 3D PNGs (geometry outline, charged track, a sample of photon paths coloured by fate).
+- Example images in `docs/plots/` for a centred and an edge hit.
+Depends on: 6.
+
+## 8. Mesh import from Onshape
+Goal: optional STEP/STL parts in the geometry.
+Acceptance:
+- STL import via CADMesh (or STEP converted to STL with a documented tool in the env), with material and surface per part from config.
+- Mesh version of the baseline tile gives the same crosstalk as the parametric one within uncertainties.
+- Docs: how to export from Onshape (one STL/STEP per part, mm).
+Depends on: 7.
+
+## Progress log
+<!-- Append 2-3 lines per checkpoint: date, checkpoint, what was done, PR link, open issues. -->

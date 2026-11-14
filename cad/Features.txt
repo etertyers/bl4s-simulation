@@ -1,0 +1,132 @@
+FeatureScript 3083;
+import(path : "onshape/std/common.fs", version : "3083.0");
+
+// Detailed ESP32-WROOM-32 dev board for the BL4S scintillator detector.
+// Board origin: centred in X/Y, PCB bottom face at Z = 0. USB-C at +X, antenna at -X.
+// Values marked (verify) are typical clone dimensions - confirm with calipers.
+
+function nameAndColor(context is Context, bodies is Query, name is string, col is Color)
+{
+    setProperty(context, { "entities" : bodies, "propertyType" : PropertyType.NAME, "value" : name });
+    setProperty(context, { "entities" : bodies, "propertyType" : PropertyType.APPEARANCE, "value" : col });
+}
+
+function makeBox(context is Context, id is Id, name is string, c1 is Vector, c2 is Vector, col is Color)
+{
+    fCuboid(context, id, { "corner1" : c1 * millimeter, "corner2" : c2 * millimeter });
+    nameAndColor(context, qCreatedBy(id, EntityType.BODY), name, col);
+}
+
+annotation { "Feature Type Name" : "ESP32 DevKit board", "Feature Type Description" : "Detailed ESP32-WROOM-32 dev board with separate coloured parts" }
+export const esp32DevKit = defineFeature(function(context is Context, id is Id, definition is map)
+    precondition
+    {
+        annotation { "Name" : "Board length" }
+        isLength(definition.boardL, { (millimeter) : [30, 51, 80] } as LengthBoundSpec);
+        annotation { "Name" : "Board width" }
+        isLength(definition.boardW, { (millimeter) : [15, 25.5, 40] } as LengthBoundSpec);
+        annotation { "Name" : "PCB thickness (verify)" }
+        isLength(definition.pcbT, { (millimeter) : [0.6, 1.6, 2.4] } as LengthBoundSpec);
+        annotation { "Name" : "Pins per row" }
+        isInteger(definition.pinsPerRow, { (unitless) : [2, 19, 30] } as IntegerBoundSpec);
+        annotation { "Name" : "Header row spacing, centre to centre (verify)" }
+        isLength(definition.rowSpacing, { (millimeter) : [10, 21.75, 40] } as LengthBoundSpec);
+        annotation { "Name" : "Pin length below plastic" }
+        isLength(definition.pinLen, { (millimeter) : [1, 6, 15] } as LengthBoundSpec);
+        annotation { "Name" : "Corner mounting holes" }
+        definition.holes is boolean;
+        if (definition.holes)
+        {
+            annotation { "Name" : "Hole diameter (verify)" }
+            isLength(definition.holeDia, { (millimeter) : [1, 3, 5] } as LengthBoundSpec);
+            annotation { "Name" : "Hole centre inset from edges (verify)" }
+            isLength(definition.holeInset, { (millimeter) : [0.5, 2, 6] } as LengthBoundSpec);
+        }
+    }
+    {
+        const L = definition.boardL / millimeter;
+        const W = definition.boardW / millimeter;
+        const t = definition.pcbT / millimeter;
+        const n = definition.pinsPerRow;
+        const rs = definition.rowSpacing / millimeter;
+        const pl = definition.pinLen / millimeter;
+        const pitch = 2.54;
+        const plast = 2.5;
+        const pin = 0.64;
+
+        const PCB = color(0.07, 0.08, 0.10);
+        const PLASTIC = color(0.03, 0.03, 0.03);
+        const SILVER = color(0.78, 0.79, 0.81);
+        const GOLD = color(0.85, 0.68, 0.25);
+        const MODULE = color(0.12, 0.14, 0.24);
+        const CHIP = color(0.16, 0.16, 0.16);
+        const RED = color(0.85, 0.10, 0.10);
+
+        // Main PCB
+        makeBox(context, id + "pcb", "ESP32 PCB", vector(-L / 2, -W / 2, 0), vector(L / 2, W / 2, t), PCB);
+
+        if (definition.holes)
+        {
+            const ins = definition.holeInset / millimeter;
+            var k = 0;
+            for (var sx in [-1, 1])
+            {
+                for (var sy in [-1, 1])
+                {
+                    const cx = sx * (L / 2 - ins);
+                    const cy = sy * (W / 2 - ins);
+                    fCylinder(context, id + "holes" + ("h" ~ k), {
+                                "bottomCenter" : vector(cx, cy, -1) * millimeter,
+                                "topCenter" : vector(cx, cy, t + 1) * millimeter,
+                                "radius" : definition.holeDia / 2 });
+                    k += 1;
+                }
+            }
+            opBoolean(context, id + "holeCut", {
+                        "tools" : qCreatedBy(id + "holes", EntityType.BODY),
+                        "targets" : qCreatedBy(id + "pcb", EntityType.BODY),
+                        "operationType" : BooleanOperationType.SUBTRACTION });
+        }
+
+        // ESP-WROOM-32 module (25.5 x 18 x 3.1 mm per Espressif): module PCB + RF shield, antenna zone left exposed
+        const mx2 = -L / 2 + 25.5;
+        makeBox(context, id + "modpcb", "WROOM-32 module PCB", vector(-L / 2, -9, t), vector(mx2, 9, t + 0.8), MODULE);
+        makeBox(context, id + "shield", "WROOM-32 RF shield", vector(-L / 2 + 6.8, -8.5, t + 0.8), vector(mx2 - 0.7, 8.5, t + 3.1), SILVER);
+
+        // USB-C receptacle: 8.94 W x 7.35 D x 3.26 H, overhangs board edge by 1 mm (verify)
+        const ux = L / 2 + 1.0;
+        makeBox(context, id + "usb", "USB-C receptacle", vector(ux - 7.35, -4.47, t), vector(ux, 4.47, t + 3.26), SILVER);
+
+        // Small components (approximate size and position)
+        makeBox(context, id + "cp2102", "CP2102 USB-UART", vector(9, -2.5, t), vector(14, 2.5, t + 0.9), CHIP);
+        makeBox(context, id + "reg", "3.3 V regulator", vector(2, 3, t), vector(8.5, 6.5, t + 1.6), CHIP);
+        makeBox(context, id + "btnEN", "EN button", vector(L / 2 - 7.5, 5.6, t), vector(L / 2 - 4.0, 8.6, t + 1.8), SILVER);
+        makeBox(context, id + "btnBOOT", "BOOT button", vector(L / 2 - 7.5, -8.6, t), vector(L / 2 - 4.0, -5.6, t + 1.8), SILVER);
+        makeBox(context, id + "led", "Power LED", vector(2, -7, t), vector(3.6, -6.2, t + 0.6), RED);
+
+        // Pin headers: 2.54 mm pitch, 0.64 mm square pins, 2.5 mm plastic under the board
+        for (var row in [-1, 1])
+        {
+            const y = row * rs / 2;
+            const tag = row < 0 ? "A" : "B";
+            const span = n * pitch / 2;
+            makeBox(context, id + ("plastic" ~ tag), "Header plastic " ~ tag, vector(-span, y - pitch / 2, -plast), vector(span, y + pitch / 2, 0), PLASTIC);
+
+            const pid = id + ("pins" ~ tag);
+            // hidden carrier bar inside the plastic so each row unions into a single part
+            fCuboid(context, pid + "bar", {
+                        "corner1" : vector(-span + 0.5, y - 0.15, -plast / 2 - 0.15) * millimeter,
+                        "corner2" : vector(span - 0.5, y + 0.15, -plast / 2 + 0.15) * millimeter });
+            for (var i = 0; i < n; i += 1)
+            {
+                const x = (i - (n - 1) / 2) * pitch;
+                fCuboid(context, pid + ("p" ~ i), {
+                            "corner1" : vector(x - pin / 2, y - pin / 2, -plast - pl) * millimeter,
+                            "corner2" : vector(x + pin / 2, y + pin / 2, t + 1.2) * millimeter });
+            }
+            opBoolean(context, pid + "union", {
+                        "tools" : qCreatedBy(pid, EntityType.BODY),
+                        "operationType" : BooleanOperationType.UNION });
+            nameAndColor(context, qCreatedBy(pid, EntityType.BODY), "Header pins " ~ tag, GOLD);
+        }
+    });
