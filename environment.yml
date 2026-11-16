@@ -1,0 +1,18 @@
+name: bl4s-sim
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - geant4=11
+  - cmake
+  - make
+  - cxx-compiler
+  - expat
+  - zlib
+  - uproot
+  - numpy
+  - pandas
+  - matplotlib
+  - pydantic
+  - pyyaml
+  - pytest
