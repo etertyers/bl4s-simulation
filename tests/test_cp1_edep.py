@@ -10,7 +10,7 @@ def run_sim(tmp_path: Path) -> np.ndarray:
     from bl4s.runner import run
 
     out = run(ROOT / "configs" / "baseline.yaml", out_root=tmp_path)
-    with uproot.open(out / "edep.root") as f:
+    with uproot.open(out / "sim.root") as f:
         t = f["events"].arrays(["event_id", "edep_MeV"], library="np")
     assert len(t["event_id"]) == 100
     return t["edep_MeV"]

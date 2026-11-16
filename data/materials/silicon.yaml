@@ -1,3 +1,9 @@
 # SiPM body modelled as silicon. Geant4 NIST material G4_Si.
 name: silicon
 nist: G4_Si
+
+# Optical properties of the SiPM entrance window (photons that cross into this volume are counted and killed).
+# The refractive index is that of the epoxy/silicone window, not of silicon itself; CONFIRM with the onsemi datasheet.
+optics:
+  rindex: [[300, 1.5], [700, 1.5]]                   # typical SiPM window index; PLACEHOLDER
+  abs_length_mm: [[300, 0.001], [700, 0.001]]        # kills photons born inside the SiPM body (e.g. Cerenkov)

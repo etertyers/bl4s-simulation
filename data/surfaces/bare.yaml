@@ -1,5 +1,6 @@
-# UNIFIED surface preset (name recognised by config validation; optical parameters arrive in checkpoint 3).
+# UNIFIED surface preset: no wrap, polished scintillator-air interface (Fresnel + total internal reflection).
 name: bare
-description: No wrap; bare scintillator-air interface
+description: No wrap; bare polished scintillator-air interface
+type: dielectric_dielectric
 model: unified
 finish: polished
