@@ -1,0 +1,6 @@
+# Optical pad: polydimethylsiloxane (C2H6OSi per unit), about 1.1 g/cm3 for cured optical silicone pads
+# (typical manufacturer datasheet value, e.g. 1.0-1.2). CONFIRM against the actual pad.
+name: silicone
+density_g_cm3: 1.1
+components:
+  - {formula: C2H6OSi, mass_fraction: 1.0}

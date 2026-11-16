@@ -72,3 +72,4 @@ Depends on: 7.
 ## Progress log
 <!-- Append 2-3 lines per checkpoint: date, checkpoint, what was done, PR link, open issues. -->
 - 2026-11-13, Checkpoint 1 (Environment and skeleton): env, Geant4 app (100 x 1 GeV mu-, 50x50x10 mm polystyrene, MT, ROOT edep ntuple), `bl4s` CLI stub, tests. 100 events: mean 1.92 MeV, MPV 1.62 MeV. PR: see GitHub (branch `cp1-environment-skeleton`). Open: conda env needed `expat`/`zlib` dev packages plus explicit CMake paths on macOS; ntfy skipped (NTFY_TOPIC unset).
+- 2026-11-14, Checkpoint 2 (Config, validation and parametric geometry): pydantic schema + loud refusals, YAML-driven geometry (segmentation, barriers, pad, SiPMs, pad-to-SiPM coupling layer), material/surface data files, Geant4 overlap check passes for baseline and 2x1 (fatal on overlap). 20 tests pass. PR stacked on #1 (branch `cp2-config-geometry`). Open: resin is epoxy placeholder (confirm); coupling/surface optics are used from cp3; ntfy skipped (NTFY_TOPIC unset).

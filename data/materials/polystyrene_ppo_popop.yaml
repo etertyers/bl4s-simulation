@@ -1,0 +1,11 @@
+# Default scintillator: polystyrene base with PPO primary and POPOP secondary dopants.
+# Mass fractions are typical plastic-scintillator recipes (1% PPO, 0.03% POPOP, rest polystyrene);
+# density 1.05 g/cm3 is standard for polystyrene scintillators (e.g. Saint-Gobain BC-408 datasheet: 1.032;
+# polystyrene bulk 1.05). CONFIRM against the team's actual recipe.
+name: polystyrene_ppo_popop
+scintillator: true
+density_g_cm3: 1.05
+components:
+  - {formula: C8H8,        mass_fraction: 0.9897}   # polystyrene monomer unit
+  - {formula: C15H11NO,    mass_fraction: 0.0100}   # PPO (2,5-diphenyloxazole)
+  - {formula: C24H16N2O2,  mass_fraction: 0.0003}   # POPOP

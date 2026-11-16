@@ -1,0 +1,5 @@
+# UNIFIED surface preset (name recognised by config validation; optical parameters arrive in checkpoint 3).
+name: ptfe
+description: PTFE wrap, diffuse (Lambertian) reflector
+model: unified
+finish: groundbackpainted

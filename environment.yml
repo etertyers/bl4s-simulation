@@ -9,6 +9,7 @@ dependencies:
   - cxx-compiler
   - expat
   - zlib
+  - nlohmann_json
   - uproot
   - numpy
   - pandas

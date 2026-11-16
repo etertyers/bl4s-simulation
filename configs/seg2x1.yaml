@@ -1,0 +1,12 @@
+# Baseline tile with the slab split 2x1 by a 0.5 mm PTFE barrier. Units: mm, MeV.
+slab: {size: [50, 50, 10], material: polystyrene_ppo_popop}   # z -10..0
+segmentation: {nx: 2, ny: 1, barrier_thickness: 0.5, gap: 0.0, barrier_material: ptfe}
+pad: {size: [16, 8, 1], material: silicone}                    # z 0..1
+sipm:
+  size: [7.13, 7.13, 0.7]
+  positions: [[-4, 0], [4, 0]]
+  material: silicon
+coupling: {thickness: 0.0, index: 1.46, absorption_length: 1000.0}
+surfaces: {slab: bare, barrier: ptfe}
+source: {particle: mu-, energy_MeV: 1000, position: [0, 0, 50], direction: [0, 0, -1]}
+run: {events: 100, threads: 4, seed: 12345}

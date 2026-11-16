@@ -1,0 +1,65 @@
+"""Validate a config, write the run directory and call the C++ app."""
+from __future__ import annotations
+
+import datetime
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+from bl4s.config import REPO, Config, ConfigError, load_config
+from bl4s.geometry import write_geometry
+
+BIN = REPO / "build" / "bl4s_sim"
+
+
+def _git(*args) -> str:
+    r = subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def write_macro(cfg: Config, path: Path, geometry_only: bool) -> None:
+    lines = [f"/run/numberOfThreads {cfg.run.threads}", f"/random/setSeeds {cfg.run.seed} {cfg.run.seed + 1}", "/run/initialize"]
+    if not geometry_only:
+        s = cfg.source
+        lines += [
+            f"/gps/particle {s.particle}",
+            f"/gps/energy {s.energy_MeV} MeV",
+            "/gps/pos/type Point",
+            "/gps/pos/centre {} {} {} mm".format(*s.position),
+            "/gps/direction {} {} {}".format(*s.direction),
+            f"/run/beamOn {cfg.run.events}",
+        ]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def run(config_path, geometry_only: bool = False, out_root: Path | None = None) -> Path:
+    config_path = Path(config_path)
+    cfg = load_config(config_path)
+    if not BIN.is_file():
+        raise RuntimeError(f"{BIN} not found: build first (cmake --build build -j)")
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    out = (out_root or REPO / "out") / f"{config_path.stem}_{stamp}"
+    out.mkdir(parents=True, exist_ok=False)
+    shutil.copy(config_path, out / "config.yaml")
+    write_geometry(cfg, out / "geometry.json")
+    write_macro(cfg, out / "run.mac", geometry_only)
+    (out / "provenance.json").write_text(
+        json.dumps(
+            {
+                "git_commit": _git("rev-parse", "HEAD"),
+                "git_dirty": bool(_git("status", "--porcelain")),
+                "seed": cfg.run.seed,
+                "geometry_only": geometry_only,
+            },
+            indent=1,
+        )
+    )
+    r = subprocess.run([str(BIN), "geometry.json", "run.mac"], cwd=out, capture_output=True, text=True)
+    (out / "sim.log").write_text(r.stdout + r.stderr)
+    if r.returncode != 0:
+        tail = "\n".join((r.stdout + r.stderr).splitlines()[-15:])
+        raise RuntimeError(f"bl4s_sim failed (exit {r.returncode}); see {out / 'sim.log'}\n{tail}")
+    return out

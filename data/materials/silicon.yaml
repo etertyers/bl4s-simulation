@@ -1,0 +1,3 @@
+# SiPM body modelled as silicon. Geant4 NIST material G4_Si.
+name: silicon
+nist: G4_Si

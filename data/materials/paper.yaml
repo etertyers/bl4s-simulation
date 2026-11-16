@@ -1,0 +1,5 @@
+# Paper approximated as cellulose, C6H10O5, about 0.8 g/cm3 (typical office paper bulk density). CONFIRM.
+name: paper
+density_g_cm3: 0.8
+components:
+  - {formula: C6H10O5, mass_fraction: 1.0}

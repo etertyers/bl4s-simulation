@@ -1,0 +1,5 @@
+# UNIFIED surface preset (name recognised by config validation; optical parameters arrive in checkpoint 3).
+name: tyvek
+description: Tyvek wrap, diffuse reflector
+model: unified
+finish: groundbackpainted

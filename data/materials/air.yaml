@@ -1,0 +1,3 @@
+# Geant4 NIST material G4_AIR (dry air, 1.205 mg/cm3 at 20 C).
+name: air
+nist: G4_AIR

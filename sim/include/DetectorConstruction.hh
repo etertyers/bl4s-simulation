@@ -1,10 +1,14 @@
 #pragma once
+#include <set>
+#include <string>
 #include "G4VUserDetectorConstruction.hh"
 class G4LogicalVolume;
 class DetectorConstruction : public G4VUserDetectorConstruction {
  public:
+  explicit DetectorConstruction(std::string geometryJson) : fPath(std::move(geometryJson)) {}
   G4VPhysicalVolume* Construct() override;
-  G4LogicalVolume* Slab() const { return fSlab; }
+  bool IsScintillator(const G4LogicalVolume* lv) const { return fScint.count(lv) > 0; }
  private:
-  G4LogicalVolume* fSlab = nullptr;
+  std::string fPath;
+  std::set<const G4LogicalVolume*> fScint;
 };
