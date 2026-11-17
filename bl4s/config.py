@@ -205,6 +205,63 @@ class Sr90Source(_SourceBase):
 Source = Annotated[Union[BeamSource, CosmicSource, Sr90Source], Field(discriminator="type")]
 
 
+MESH_KINDS = {"segment", "barrier", "pad", "coupling", "sipm", "other"}
+REPLACEABLE = {"slab", "barriers", "pad", "coupling", "sipm"}
+
+
+class MeshPart(_M):
+    """One STL part. kind decides its role: segment (scintillator, needs segment_index), barrier, pad, coupling,
+    sipm (needs sipm_index) or other (passive). The file is in file units x scale = mm, then shifted by offset (mm)."""
+    name: str = Field(min_length=1, pattern=r"^[A-Za-z0-9_.-]+$")
+    file: str
+    kind: str
+    material: str
+    scale: float = Field(1.0, gt=0)
+    offset: List[float] = Field([0.0, 0.0, 0.0], min_length=3, max_length=3)
+    segment_index: int | None = Field(None, ge=0)
+    sipm_index: int | None = Field(None, ge=0)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.kind not in MESH_KINDS:
+            raise ValueError(f"meshes: part '{self.name}': kind '{self.kind}' not in {sorted(MESH_KINDS)}")
+        if (self.kind == "segment") != (self.segment_index is not None):
+            raise ValueError(f"meshes: part '{self.name}': segment_index is required for (and only for) kind segment")
+        if (self.kind == "sipm") != (self.sipm_index is not None):
+            raise ValueError(f"meshes: part '{self.name}': sipm_index is required for (and only for) kind sipm")
+        if not material_path(self.material).is_file():
+            raise ValueError(f"meshes: part '{self.name}': no material file for '{self.material}'")
+        if not self.path().is_file():
+            raise ValueError(f"meshes: part '{self.name}': mesh file not found: {self.path()}")
+        return self
+
+    def path(self) -> Path:
+        p = Path(self.file)
+        return p if p.is_absolute() else REPO / p
+
+
+class Meshes(_M):
+    """Optional STL parts (checkpoint 8). replace lists the parametric parts they stand in for."""
+    parts: List[MeshPart] = Field(default_factory=list)
+    replace: List[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check(self):
+        bad = set(self.replace) - REPLACEABLE
+        if bad:
+            raise ValueError(f"meshes.replace: unknown parts {sorted(bad)} (known: {sorted(REPLACEABLE)})")
+        names = [p.name for p in self.parts]
+        if len(set(names)) != len(names):
+            raise ValueError("meshes.parts: duplicate part names")
+        for kind, key, flag in (("segment", "segment_index", "slab"), ("sipm", "sipm_index", "sipm")):
+            idx = sorted(getattr(p, key) for p in self.parts if p.kind == kind)
+            if idx and idx != list(range(len(idx))):
+                raise ValueError(f"meshes: {key} values must be 0..n-1 without gaps, got {idx}")
+            if flag in self.replace and not idx:
+                raise ValueError(f"meshes.replace includes '{flag}' but no part of kind '{kind}' is given")
+        return self
+
+
 class Pictures(_M):
     """Trajectory recording for event pictures (checkpoint 7)."""
     events: List[int] = Field(default_factory=list)  # event ids whose trajectories are stored in the 'tracks' ntuple
@@ -234,6 +291,7 @@ class Config(_M):
     source: Source = BeamSource(energy_MeV=1000.0)
     run: Run = Run()
     pictures: Pictures = Pictures()
+    meshes: Meshes = Meshes()
 
     @model_validator(mode="after")
     def _cross_checks(self):
@@ -260,9 +318,11 @@ class Config(_M):
         if ly - gaps_y <= 0:
             errs.append(f"segmentation: ny={s.ny} with barriers/gaps ({gaps_y} mm) leaves no room in slab.size[1]={ly}")
         px, py = self.pad.size[0], self.pad.size[1]
-        if px > lx or py > ly:
+        if "pad" not in self.meshes.replace and "slab" not in self.meshes.replace and (px > lx or py > ly):
             errs.append(f"pad.size {self.pad.size[:2]} does not fit on slab.size {self.slab.size[:2]}")
         for i, p in enumerate(self.sipm.positions):
+            if "sipm" in self.meshes.replace or "pad" in self.meshes.replace:
+                break
             if len(p) != 2:
                 errs.append(f"sipm.positions[{i}]={p}: expected [x, y]")
                 continue

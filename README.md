@@ -90,3 +90,12 @@ seed, so rerunning a sweep reproduces every ntuple bit for bit. Examples: `barri
 at a SiPM, absorbed in the bulk, absorbed at a surface, left the world). `python -m bl4s pictures out/<run_id>
 [--events 0 3] [--max-photons 250]` renders `plots/event_<id>.png`: geometry outline, charged tracks, photon paths
 coloured by fate. Suspended tracks (Geant4 tracks secondaries first) are stitched back into one trajectory.
+
+## Mesh import (checkpoint 8)
+STL parts (binary or ASCII) can replace or extend the parametric geometry: `meshes.parts` lists each file with its
+`kind` (segment, barrier, pad, coupling, sipm, other), material, `scale` (file units to mm) and `offset`;
+`meshes.replace` names the parametric parts they stand in for. `sim/src/StlReader.cc` builds a
+`G4TessellatedSolid` per part and stops on a missing, empty, open or inverted mesh; Geant4's overlap check covers
+mesh parts. `configs/baseline_mesh.yaml` is the baseline tile from `cad/stl/baseline/*.stl`; it gives the same
+light yield and crosstalk as `configs/baseline.yaml` within statistics (test). How to export from Onshape:
+`docs/onshape_export.md`.

@@ -79,14 +79,15 @@ def build_geometry(cfg: Config) -> dict:
     nseg = seg.nx * seg.ny
     if nseg > 64:
         raise ConfigError(f"segmentation: {nseg} segments, at most 64 are supported (origin tracking uses a 64-bit mask)")
-    for i in range(seg.nx):
+    replace = set(cfg.meshes.replace)
+    for i in range(seg.nx if "slab" not in replace else 0):
         for j in range(seg.ny):
             x0 = -sx / 2 + i * (wx + pitch)
             y0 = -sy / 2 + j * (wy + pitch)
             name = "Slab" if nseg == 1 else f"Seg_{i}_{j}"
             vols.append(_box(name, "segment", cfg.slab.material, (x0, y0, -sz), (x0 + wx, y0 + wy, 0.0), True))
             vols[-1]["segment_index"] = i * seg.ny + j
-    if seg.barrier_thickness > 0:
+    if seg.barrier_thickness > 0 and not replace & {"slab", "barriers"}:
         for i in range(seg.nx - 1):
             xb = -sx / 2 + (i + 1) * wx + i * pitch + seg.gap
             vols.append(_box(f"Barrier_x{i}", "barrier", seg.barrier_material,
@@ -96,18 +97,39 @@ def build_geometry(cfg: Config) -> dict:
             vols.append(_box(f"Barrier_y{j}", "barrier", seg.barrier_material,
                              (-sx / 2, yb, -sz), (sx / 2, yb + seg.barrier_thickness, 0.0)))
     px, py, pz = cfg.pad.size
-    vols.append(_box("Pad", "pad", cfg.pad.material, (-px / 2, -py / 2, 0.0), (px / 2, py / 2, pz)))
+    if "pad" not in replace:
+        vols.append(_box("Pad", "pad", cfg.pad.material, (-px / 2, -py / 2, 0.0), (px / 2, py / 2, pz)))
     hx, hy, hz = (v / 2 for v in cfg.sipm.size)
     ct = cfg.coupling.thickness
     for k, (x, y) in enumerate(cfg.sipm.positions):
         z0 = pz
-        if ct > 0:
+        if ct > 0 and "coupling" not in replace:
             vols.append(_box(f"Coupling_{k}", "coupling", "coupling_layer",
                              (x - hx, y - hy, z0), (x + hx, y + hy, z0 + ct)))
             z0 += ct
-        vols.append(_box(f"SiPM_{k}", "sipm", cfg.sipm.material,
-                         (x - hx, y - hy, z0), (x + hx, y + hy, z0 + 2 * hz)))
-        vols[-1]["sipm_index"] = k
+        if "sipm" not in replace:
+            vols.append(_box(f"SiPM_{k}", "sipm", cfg.sipm.material,
+                             (x - hx, y - hy, z0), (x + hx, y + hy, z0 + 2 * hz)))
+            vols[-1]["sipm_index"] = k
+    # Mesh parts (STL). Their bounding box feeds the world size; the real overlap check is Geant4's.
+    from bl4s.mesh import bounding_box, read_stl
+
+    used = {v["name"] for v in vols}
+    for part in cfg.meshes.parts:
+        if part.name in used:
+            raise ConfigError(f"meshes: part name '{part.name}' clashes with a parametric volume")
+        lo, hi = bounding_box(read_stl(part.path()), part.scale, part.offset)
+        v = _box(part.name, part.kind, part.material, lo, hi, part.kind == "segment")
+        v.update({"mesh": str(part.path()), "scale": part.scale, "offset": list(part.offset)})
+        if part.kind == "segment":
+            v["segment_index"] = part.segment_index
+        if part.kind == "sipm":
+            v["sipm_index"] = part.sipm_index
+        vols.append(v)
+    if not any(v["kind"] == "segment" for v in vols):
+        raise ConfigError("geometry has no scintillator segment")
+    if not any(v["kind"] == "sipm" for v in vols):
+        raise ConfigError("geometry has no SiPM")
     ext = [0.0, 0.0, 0.0]
     for v in vols:
         for a in range(3):
@@ -140,10 +162,15 @@ def build_geometry(cfg: Config) -> dict:
 
 def _check_optics(cfg: Config, materials: dict) -> None:
     errs = []
-    slab = materials[cfg.slab.material]
-    if not slab["scintillator"] or not (slab["optics"] or {}).get("scintillation"):
-        errs.append(f"slab.material '{cfg.slab.material}' has no scintillation properties (data/materials/{cfg.slab.material}.yaml)")
-    for field, name in [("pad.material", cfg.pad.material), ("sipm.material", cfg.sipm.material), ("air (world)", "air")]:
+    scint = [("slab.material", cfg.slab.material)] if "slab" not in cfg.meshes.replace else []
+    scint += [(f"meshes part '{p.name}' material", p.material) for p in cfg.meshes.parts if p.kind == "segment"]
+    for field, name in scint:
+        m = materials[name]
+        if not m["scintillator"] or not (m["optics"] or {}).get("scintillation"):
+            errs.append(f"{field} '{name}' has no scintillation properties (data/materials/{name}.yaml)")
+    optical = [("pad.material", cfg.pad.material), ("sipm.material", cfg.sipm.material), ("air (world)", "air")]
+    optical += [(f"meshes part '{p.name}' material", p.material) for p in cfg.meshes.parts if p.kind in ("pad", "coupling", "sipm")]
+    for field, name in optical:
         if not materials[name]["optics"]:
             errs.append(f"{field} '{name}' has no optics block (refractive index) in data/materials/{name}.yaml")
     if errs:
@@ -155,6 +182,8 @@ def find_overlaps(volumes: list) -> list:
     out = []
     for i, a in enumerate(volumes):
         for b in volumes[i + 1:]:
+            if "mesh" in a or "mesh" in b:
+                continue  # mesh parts are checked by Geant4 (CheckOverlaps) when the geometry is built
             if all(
                 abs(a["center"][k] - b["center"][k]) < a["half"][k] + b["half"][k] - EPS for k in range(3)
             ):

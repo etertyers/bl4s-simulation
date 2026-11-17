@@ -15,6 +15,7 @@
 #include "G4PVPlacement.hh"
 #include "G4PhysicalConstants.hh"
 #include "G4SystemOfUnits.hh"
+#include "StlReader.hh"
 
 using json = nlohmann::json;
 
@@ -107,14 +108,21 @@ G4VPhysicalVolume* DetectorConstruction::Construct() {
       std::string kind = v["kind"];
       auto h = v["half"];
       auto c = v["center"];
-      auto* s = new G4Box(name, h[0].get<double>() * mm, h[1].get<double>() * mm, h[2].get<double>() * mm);
+      G4VSolid* s = nullptr;
+      G4ThreeVector pos(c[0].get<double>() * mm, c[1].get<double>() * mm, c[2].get<double>() * mm);
+      if (v.contains("mesh")) {
+        // Mesh part: the STL already carries its position (offset applied inside the reader); place at the origin.
+        double off[3] = {v["offset"][0].get<double>(), v["offset"][1].get<double>(), v["offset"][2].get<double>()};
+        s = ReadStl(v["mesh"].get<std::string>(), name, v["scale"].get<double>(), off);
+        pos = G4ThreeVector();
+      } else {
+        s = new G4Box(name, h[0].get<double>() * mm, h[1].get<double>() * mm, h[2].get<double>() * mm);
+      }
       auto* lv = new G4LogicalVolume(s, mats.at(v["material"].get<std::string>()), name);
       if (v["scintillator"].get<bool>()) fScint.insert(lv);
       if (kind == "segment") fSeg[lv] = v.at("segment_index").get<int>();
       if (kind == "sipm") fSipm[lv] = v.at("sipm_index").get<int>();
-      auto* pv = new G4PVPlacement(nullptr,
-          G4ThreeVector(c[0].get<double>() * mm, c[1].get<double>() * mm, c[2].get<double>() * mm), lv, name,
-          worldL, false, 0, false);
+      auto* pv = new G4PVPlacement(nullptr, pos, lv, name, worldL, false, 0, false);
       placed.push_back(pv);
       if (kind == "segment") segments.push_back(pv);
       if (kind == "barrier") barriers.push_back(pv);
