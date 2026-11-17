@@ -73,3 +73,13 @@ segment), `particle` (light made in j's segment by a particle that had crossed f
 Errors are statistical (delta method over events). Outputs: `analysis/crosstalk.csv`, `analysis/summary.csv`
 (one row: matrix entries, light yield in primary pe/MeV, trigger fractions, model parameters),
 `analysis/per_event.csv`, `plots/crosstalk_matrix.png`, `plots/pulse_height.png`. Microcell saturation is not modelled.
+
+## Sweeps (checkpoint 6)
+`python -m bl4s sweep configs/sweeps/<name>.yaml` runs one simulation plus analysis per point of a parameter
+scan. The sweep file names a base config, the parameters as dotted paths with their values (`mode: grid` for all
+combinations, `zip` to advance them together), an optional `events` override and the analysis seed. Every point
+is validated before anything runs. Output: `out/sweep_<name>_<stamp>/point_NNN/run/` (full run directory with
+config, geometry, source, provenance and `sim.root`), `sweep.csv` (one row per point: parameter values, run time,
+light yield, every crosstalk entry with its error) and `sweep_crosstalk.png`. All points use the base config's
+seed, so rerunning a sweep reproduces every ntuple bit for bit. Examples: `barrier_preset`, `coupling_index`,
+`hit_position`.

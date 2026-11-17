@@ -1,0 +1,9 @@
+# Crosstalk vs the barrier wrap between the two segments of the 2x1 tile; the muon hits segment 0 at x = -10 mm.
+name: barrier_preset
+base: configs/seg2x1.yaml
+mode: zip
+parameters:
+  - {path: surfaces.barrier, values: [ptfe, esr, al_foil, tyvek, paper, bare]}
+  - {path: segmentation.barrier_material, values: [ptfe, esr, al_foil, tyvek, paper, air]}
+  - {path: source.hit, values: [[-10, 0], [-10, 0], [-10, 0], [-10, 0], [-10, 0], [-10, 0]]}
+events: 100

@@ -88,6 +88,10 @@ def respond(photons: dict, event_ids: np.ndarray, category: np.ndarray, n_sipm: 
     the photoelectron counts, plus 'pe' (total), 'signal_pe' (with gain spread) and 'triggered'. Rows follow event_ids.
     """
     rng = np.random.default_rng(seed)
+    # The ntuple row order depends on thread scheduling; sort so the random detection is reproducible.
+    order = np.lexsort((photons["wavelength_nm"], photons["time_ns"], photons["sipm"], photons["event_id"]))
+    photons = {k: v[order] for k, v in photons.items()}
+    category = np.asarray(category)[order]
     row = {int(e): i for i, e in enumerate(event_ids)}
     n_ev = len(event_ids)
     counts = {c: np.zeros((n_ev, n_sipm), dtype=int) for c in CATEGORIES}

@@ -32,13 +32,16 @@ def write_macro(cfg: Config, path: Path, geometry_only: bool) -> None:
     path.write_text("\n".join(lines) + "\n")
 
 
-def run(config_path, geometry_only: bool = False, out_root: Path | None = None) -> Path:
+def run(config_path, geometry_only: bool = False, out_root: Path | None = None, out_dir: Path | None = None) -> Path:
+    """Run one config. The run directory is out_dir if given, else <out_root or out/>/<config stem>_<timestamp>."""
     config_path = Path(config_path)
     cfg = load_config(config_path)
     if not BIN.is_file():
         raise RuntimeError(f"{BIN} not found: build first (cmake --build build -j)")
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = (out_root or REPO / "out") / f"{config_path.stem}_{stamp}"
+    if out_dir is None:
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        out_dir = (out_root or REPO / "out") / f"{config_path.stem}_{stamp}"
+    out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=False)
     shutil.copy(config_path, out / "config.yaml")
     write_geometry(cfg, out / "geometry.json")

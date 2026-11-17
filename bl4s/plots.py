@@ -231,3 +231,45 @@ def plot_pulse_height(resp, model, out_png, title="") -> None:
     fig.tight_layout()
     fig.savefig(out_png, dpi=150, facecolor=SURFACE)
     plt.close(fig)
+
+
+# --- checkpoint 6: sweeps -------------------------------------------------------------------------------------
+def plot_sweep(df, spec, out_png) -> None:
+    """Crosstalk vs the swept parameter: total X(i->j) for every off-diagonal pair with errors (left) and the
+    components of the first pair (right). Categorical parameters are placed at integer positions."""
+    import numpy as np
+
+    pcols = [c for c in df.columns if c.startswith("param:")]
+    xcol = pcols[0]
+    xs = df[xcol].tolist()
+    numeric = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in xs)
+    xv = np.array(xs, dtype=float) if numeric else np.arange(len(xs))
+    pairs = sorted({tuple(int(t) for t in c[2:].split("_")[0].split("to")) for c in df.columns
+                    if c.startswith("X_") and c.endswith("_total")})
+    pairs = [p for p in pairs if p[0] != p[1]] or pairs
+    fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4.5), facecolor=SURFACE)
+    for ax in (a, b):
+        _style(ax)
+    palette = ["#2a78d6", "#eb6834", "#2e9e6b", "#8a7bd6", "#d6a52a", "#52514e"]
+    for n, (i, j) in enumerate(pairs):
+        y, e = df[f"X_{i}to{j}_total"].to_numpy(float), df[f"X_{i}to{j}_total_err"].to_numpy(float)
+        a.errorbar(xv, y, yerr=e, marker="o", ms=4, lw=1.2, capsize=3, color=palette[n % len(palette)], label=f"{i}→{j}")
+    a.set_ylabel("X(i→j) total [pe in j / pe in i]", color=INK2)
+    a.set_title("Total crosstalk vs " + xcol[6:], color=INK, loc="left", fontsize=11)
+    a.legend(frameon=False, labelcolor=INK2, fontsize=9)
+    i, j = pairs[0]
+    for comp, color in COMPONENT_COLORS.items():
+        y, e = df[f"X_{i}to{j}_{comp}"].to_numpy(float), df[f"X_{i}to{j}_{comp}_err"].to_numpy(float)
+        b.errorbar(xv, y, yerr=e, marker="o", ms=4, lw=1.2, capsize=3, color=color, label=comp)
+    b.set_ylabel(f"X({i}→{j}) components", color=INK2)
+    b.set_title(f"Components of X({i}→{j})", color=INK, loc="left", fontsize=11)
+    b.legend(frameon=False, labelcolor=INK2, fontsize=9)
+    for ax in (a, b):
+        ax.set_xlabel(xcol[6:] + ("" if numeric else " (preset)"), color=INK2)
+        if not numeric:
+            ax.set_xticks(xv, [str(v) for v in xs])
+        ax.set_ylim(bottom=0)
+    fig.suptitle(f"Sweep '{spec.name}' on {spec.base}: {int(df['n_events'].iloc[0])} events per point", color=INK2, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out_png, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
