@@ -8,5 +8,5 @@ sipm:
   material: silicon
 coupling: {thickness: 0.0, index: 1.46, absorption_length: 1000.0}
 surfaces: {slab: bare, barrier: ptfe}
-source: {particle: mu-, energy_MeV: 1000, position: [0, 0, 50], direction: [0, 0, -1]}
+source: {type: beam, particle: mu-, momentum_MeV: 1000, hit: [0, 0], direction: [0, 0, -1], start_z: 50}
 run: {events: 100, threads: 4, seed: 12345}

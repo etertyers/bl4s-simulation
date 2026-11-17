@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, List
+import math
+from typing import Annotated, List, Literal, Union
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -27,6 +28,10 @@ def material_path(name: str) -> Path:
 
 def surface_path(name: str) -> Path:
     return DATA_DIR / "surfaces" / f"{name}.yaml"
+
+
+def spectrum_path(name: str) -> Path:
+    return DATA_DIR / "sources" / name
 
 
 class Slab(_M):
@@ -66,17 +71,123 @@ class Surfaces(_M):
     barrier: str = "ptfe"
 
 
-class Source(_M):
+class _SourceBase(_M):
     particle: str = "mu-"
-    energy_MeV: float = Field(1000.0, gt=0)
-    position: List[float] = Field([0.0, 0.0, 50.0], min_length=3, max_length=3)
-    direction: List[float] = Field([0.0, 0.0, -1.0], min_length=3, max_length=3)
+
+    def extent_points(self) -> List[List[float]]:
+        """Points (mm) the world volume must contain."""
+        raise NotImplementedError
+
+
+class BeamSource(_SourceBase):
+    """Pencil/Gaussian beam aimed at a point on the tile top (z = 0)."""
+    type: Literal["beam"] = "beam"
+    momentum_MeV: float | None = Field(None, gt=0)  # exactly one of momentum_MeV / energy_MeV (kinetic)
+    energy_MeV: float | None = Field(None, gt=0)
+    hit: List[float] = Field([0.0, 0.0], min_length=2, max_length=2)  # where the beam axis crosses z = 0
+    direction: List[float] = Field([0.0, 0.0, -1.0], min_length=3, max_length=3)  # must point downwards
+    start_z: float = Field(50.0, gt=0)  # the beam starts on the plane z = start_z (above the tile)
+    spot_sigma: List[float] = Field([0.0, 0.0], min_length=2, max_length=2)  # Gaussian sigma x, y (mm) in the beam frame
+    divergence_mrad: float = Field(0.0, ge=0)  # Gaussian sigma of each transverse angle (x' and y') about the axis
+
+    @model_validator(mode="after")
+    def _check(self):
+        if (self.momentum_MeV is None) == (self.energy_MeV is None):
+            raise ValueError("beam: give exactly one of momentum_MeV or energy_MeV")
+        if self.direction[2] >= 0 or sum(c * c for c in self.direction) == 0:
+            raise ValueError(f"beam: direction {self.direction} must point downwards (z component < 0)")
+        if any(s < 0 for s in self.spot_sigma):
+            raise ValueError("beam: spot_sigma must be >= 0")
+        if self.momentum_MeV is not None:
+            masses = yaml.safe_load((DATA_DIR / "particles.yaml").read_text())["masses_MeV"]
+            if self.particle not in masses:
+                raise ValueError(
+                    f"beam: no mass for '{self.particle}' in data/particles.yaml (needed to convert momentum); "
+                    "give energy_MeV instead or add the particle")
+        return self
+
+    def kinetic_energy_MeV(self) -> float:
+        if self.energy_MeV is not None:
+            return self.energy_MeV
+        m = yaml.safe_load((DATA_DIR / "particles.yaml").read_text())["masses_MeV"][self.particle]
+        return math.sqrt(self.momentum_MeV ** 2 + m * m) - m
+
+    def unit_direction(self) -> List[float]:
+        n = math.sqrt(sum(c * c for c in self.direction))
+        return [c / n for c in self.direction]
+
+    def start_position(self) -> List[float]:
+        d = self.unit_direction()
+        t = self.start_z / -d[2]
+        return [self.hit[0] - d[0] * t, self.hit[1] - d[1] * t, self.start_z]
+
+    def extent_points(self):
+        p = self.start_position()
+        w = 3 * max(self.spot_sigma) + 1.0
+        return [[p[0] + sx, p[1] + sy, p[2]] for sx in (-w, w) for sy in (-w, w)]
+
+
+class CosmicSource(_SourceBase):
+    """Cosmic muons from a horizontal plane above the tile: cos^2 zenith angle, sea-level energy spectrum."""
+    type: Literal["cosmic"]
+    particle: str = "mu-"
+    plane_z: float = Field(50.0, gt=0)
+    plane_half_size: List[Pos] = Field([40.0, 40.0], min_length=2, max_length=2)
+    max_zenith_deg: float = Field(90.0, gt=0, le=90.0)
+    spectrum_file: str = "cosmic_muon_spectrum.csv"  # in data/sources
+    energy_min_MeV: float = Field(100.0, gt=0)
+    energy_max_MeV: float = Field(100000.0, gt=0)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.energy_max_MeV <= self.energy_min_MeV:
+            raise ValueError("cosmic: energy_max_MeV must be > energy_min_MeV")
+        if not spectrum_path(self.spectrum_file).is_file():
+            raise ValueError(f"cosmic: spectrum file {spectrum_path(self.spectrum_file)} not found")
+        return self
+
+    def extent_points(self):
+        hx, hy = self.plane_half_size
+        return [[sx * hx, sy * hy, self.plane_z] for sx in (-1, 1) for sy in (-1, 1)]
+
+
+class Sr90Source(_SourceBase):
+    """Sr-90/Y-90 beta source behind a cylindrical collimator (point source, isotropic within the cone)."""
+    type: Literal["sr90"]
+    particle: Literal["e-"] = "e-"
+    position: List[float] = Field([0.0, 0.0, 20.0], min_length=3, max_length=3)
+    direction: List[float] = Field([0.0, 0.0, -1.0], min_length=3, max_length=3)  # collimator axis
+    collimator_radius: Pos = 1.0
+    collimator_length: Pos = 10.0
+    spectrum_file: str = "sr90_y90_beta.csv"
+
+    @model_validator(mode="after")
+    def _check(self):
+        if sum(c * c for c in self.direction) == 0:
+            raise ValueError("sr90: direction must be non-zero")
+        if not spectrum_path(self.spectrum_file).is_file():
+            raise ValueError(f"sr90: spectrum file {spectrum_path(self.spectrum_file)} not found")
+        return self
+
+    def unit_direction(self) -> List[float]:
+        n = math.sqrt(sum(c * c for c in self.direction))
+        return [c / n for c in self.direction]
+
+    def cone_half_angle_deg(self) -> float:
+        return math.degrees(math.atan2(self.collimator_radius, self.collimator_length))
+
+    def extent_points(self):
+        return [self.position]
+
+
+Source = Annotated[Union[BeamSource, CosmicSource, Sr90Source], Field(discriminator="type")]
 
 
 class Run(_M):
     events: int = Field(100, ge=1)
     threads: int = Field(4, ge=1)
     seed: int = Field(12345, ge=0)
+    optical: bool = True  # false: no optical photons (fast runs for energy deposit or generator checks)
 
 
 class Config(_M):
@@ -86,7 +197,7 @@ class Config(_M):
     sipm: SiPM
     coupling: Coupling = Coupling()
     surfaces: Surfaces = Surfaces()
-    source: Source = Source()
+    source: Source = BeamSource(energy_MeV=1000.0)
     run: Run = Run()
 
     @model_validator(mode="after")
@@ -125,9 +236,6 @@ class Config(_M):
                 errs.append(
                     f"sipm.positions[{i}]={p}: SiPM {self.sipm.size[:2]} sticks out of the pad {self.pad.size[:2]}"
                 )
-        d = self.source.direction
-        if sum(c * c for c in d) == 0:
-            errs.append("source.direction: must be non-zero")
         if errs:
             raise ValueError("; ".join(errs))
         return self

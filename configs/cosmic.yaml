@@ -1,0 +1,11 @@
+# Baseline tile under cosmic muons (cos^2 zenith, sea-level spectrum from data/sources/cosmic_muon_spectrum.csv).
+slab: {size: [50, 50, 10], material: polystyrene_ppo_popop}   # z -10..0
+pad: {size: [16, 8, 1], material: silicone}                    # z 0..1
+sipm:
+  size: [7.13, 7.13, 0.7]
+  positions: [[-4, 0], [4, 0]]
+  material: silicon
+coupling: {thickness: 0.0, index: 1.46, absorption_length: 1000.0}
+surfaces: {slab: bare, barrier: ptfe}
+source: {type: cosmic, particle: mu-, plane_z: 50, plane_half_size: [40, 40], max_zenith_deg: 90, energy_min_MeV: 100, energy_max_MeV: 100000}
+run: {events: 100, threads: 4, seed: 12345}

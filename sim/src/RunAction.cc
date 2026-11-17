@@ -1,6 +1,7 @@
 #include "RunAction.hh"
 #include "G4AnalysisManager.hh"
 #include "G4LossTableManager.hh"
+#include "G4OpticalParameters.hh"
 #include "G4ProcessTable.hh"
 #include "G4RunManager.hh"
 #include "G4Run.hh"
@@ -31,16 +32,29 @@ void RunAction::BeginOfRunAction(const G4Run*) {
   am->CreateNtupleIColumn("process");         // 1 scintillation, 2 Cerenkov, 3 other
   am->CreateNtupleIColumn("particle_leak");   // 1 if the creating charged particle had visited >1 segment
   am->FinishNtuple();
+  // ntuple 2: one row per primary particle (generator check)
+  am->CreateNtuple("primaries", "Primary particles as generated");
+  am->CreateNtupleIColumn("event_id");
+  am->CreateNtupleIColumn("pdg");
+  am->CreateNtupleDColumn("energy_MeV");  // kinetic
+  am->CreateNtupleDColumn("x_mm");
+  am->CreateNtupleDColumn("y_mm");
+  am->CreateNtupleDColumn("z_mm");
+  am->CreateNtupleDColumn("dx");
+  am->CreateNtupleDColumn("dy");
+  am->CreateNtupleDColumn("dz");
+  am->FinishNtuple();
   am->OpenFile("sim.root");
   if (G4Threading::IsMasterThread()) {
     std::cout << "bl4s_sim: threads=" << G4RunManager::GetRunManager()->GetNumberOfThreads()
               << " seed=" << G4Random::getTheSeed() << std::endl;
   } else {
     // Birks quenching must be attached to the scintillation process; fail loudly if it is not.
+    // With /process/optical/processActivation Scintillation false (run.optical: false) the process is absent on purpose.
     auto* p = dynamic_cast<G4Scintillation*>(G4ProcessTable::GetProcessTable()->FindProcess("Scintillation", "mu-"));
-    if (!p) {
+    if (!p && G4OpticalParameters::Instance()->GetProcessActivation("Scintillation")) {
       G4Exception("RunAction", "bl4s010", FatalException, "Scintillation process not found: optical physics missing");
-    } else if (!p->GetSaturation()) {
+    } else if (p && !p->GetSaturation()) {
       p->AddSaturation(G4LossTableManager::Instance()->EmSaturation());
       std::cout << "bl4s_sim: attached Birks saturation to Scintillation (it was not set by G4OpticalPhysics)" << std::endl;
     }

@@ -94,3 +94,80 @@ def plot_photon_split(out_dir, out_png, title="") -> dict:
     plt.close(fig)
     return {"mean_total": float(total.mean()), "mean_frac_sipm1": float(frac.mean()),
             "sem_frac_sipm1": float(frac.std(ddof=1) / np.sqrt(len(frac)))}
+
+
+# --- checkpoint 4: generated primaries against their inputs -------------------------------------------------
+def load_primaries(out_dir):
+    import uproot
+
+    with uproot.open(Path(out_dir) / "sim.root") as f:
+        return f["primaries"].arrays(library="np")
+
+
+def _style(ax):
+    ax.set_facecolor(SURFACE)
+    ax.grid(color="#e4e3df", lw=0.6)
+    ax.set_axisbelow(True)
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+    ax.tick_params(colors=INK2)
+
+
+def plot_sources(beam_dir, cosmic_dir, sr90_dir, out_png, cosmic_spectrum="cosmic_muon_spectrum.csv",
+                 sr90_spectrum="sr90_y90_beta.csv") -> None:
+    """2x3 panel: energy and angle of the generated primaries for beam, cosmic and Sr-90 runs, with the inputs."""
+    import numpy as np
+
+    from bl4s.sources import read_spectrum
+
+    fig, axes = plt.subplots(2, 3, figsize=(13, 7), facecolor=SURFACE)
+    for ax in axes.flat:
+        _style(ax)
+    # beam: spot and divergence
+    b = load_primaries(beam_dir)
+    axes[0, 0].scatter(b["x_mm"], b["y_mm"], s=6, color=SIPM_COLORS[0], alpha=0.6)
+    axes[0, 0].set_xlabel("x at start plane [mm]", color=INK2)
+    axes[0, 0].set_ylabel("y [mm]", color=INK2)
+    axes[0, 0].set_title("Beam spot", color=INK, loc="left", fontsize=11)
+    axes[0, 0].set_aspect("equal")
+    ang = np.degrees(np.arccos(np.clip(-b["dz"], -1, 1)))
+    axes[1, 0].hist(ang, bins=30, color=SIPM_COLORS[0], ec=SURFACE)
+    axes[1, 0].set_xlabel("angle to vertical [deg]", color=INK2)
+    axes[1, 0].set_title(f"Beam divergence (E = {b['energy_MeV'].mean():.1f} MeV)", color=INK, loc="left", fontsize=11)
+    # cosmic: energy spectrum (log) and zenith
+    c = load_primaries(cosmic_dir)
+    T, f = read_spectrum(cosmic_spectrum)
+    bins = np.logspace(np.log10(c["energy_MeV"].min()), np.log10(c["energy_MeV"].max()), 30)
+    axes[0, 1].hist(c["energy_MeV"], bins=bins, density=True, color=SIPM_COLORS[0], ec=SURFACE, label="generated")
+    m = (T >= bins[0]) & (T <= bins[-1])
+    axes[0, 1].plot(T[m], f[m] / np.trapezoid(f[m], T[m]), color=INK, lw=1.2, label="input spectrum")
+    axes[0, 1].set_xscale("log")
+    axes[0, 1].set_yscale("log")
+    axes[0, 1].set_xlabel("muon kinetic energy [MeV]", color=INK2)
+    axes[0, 1].set_title("Cosmic muon energy", color=INK, loc="left", fontsize=11)
+    axes[0, 1].legend(frameon=False, labelcolor=INK2)
+    cz = -c["dz"]
+    h, e = np.histogram(cz, bins=20, range=(0, 1), density=True)
+    axes[1, 1].stairs(h, e, fill=True, color=SIPM_COLORS[0])
+    x = np.linspace(0, 1, 200)
+    axes[1, 1].plot(x, 3 * x ** 2, color=INK, lw=1.2, label="cos$^2$ per solid angle = 3 cos$^2$ dcos")
+    axes[1, 1].set_xlabel("cos(zenith)", color=INK2)
+    axes[1, 1].set_title("Cosmic zenith angle", color=INK, loc="left", fontsize=11)
+    axes[1, 1].legend(frameon=False, labelcolor=INK2, fontsize=8)
+    # sr90: energy spectrum and cone
+    s = load_primaries(sr90_dir)
+    T, f = read_spectrum(sr90_spectrum)
+    axes[0, 2].hist(s["energy_MeV"], bins=np.linspace(0, 2.3, 47), density=True, color=SIPM_COLORS[1], ec=SURFACE,
+                    label="generated")
+    axes[0, 2].plot(T, f, color=INK, lw=1.2, label="input spectrum")
+    axes[0, 2].set_xlabel("electron kinetic energy [MeV]", color=INK2)
+    axes[0, 2].set_title("Sr-90/Y-90 beta energy", color=INK, loc="left", fontsize=11)
+    axes[0, 2].legend(frameon=False, labelcolor=INK2)
+    ang = np.degrees(np.arccos(np.clip(-s["dz"], -1, 1)))
+    axes[1, 2].hist(ang, bins=30, color=SIPM_COLORS[1], ec=SURFACE)
+    axes[1, 2].set_xlabel("angle to collimator axis [deg]", color=INK2)
+    axes[1, 2].set_title("Sr-90 collimator cone", color=INK, loc="left", fontsize=11)
+    fig.suptitle("Checkpoint 4: generated primaries vs. configured sources (optical physics off)", color=INK)
+    fig.tight_layout()
+    fig.savefig(out_png, dpi=150, facecolor=SURFACE)
+    plt.close(fig)

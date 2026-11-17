@@ -9,6 +9,7 @@ from pathlib import Path
 
 from bl4s.config import REPO, Config, ConfigError, load_config
 from bl4s.geometry import write_geometry
+from bl4s.sources import source_spec
 
 BIN = REPO / "build" / "bl4s_sim"
 
@@ -21,17 +22,13 @@ def _git(*args) -> str:
 
 
 def write_macro(cfg: Config, path: Path, geometry_only: bool) -> None:
-    lines = [f"/run/numberOfThreads {cfg.run.threads}", f"/random/setSeeds {cfg.run.seed} {cfg.run.seed + 1}", "/run/initialize"]
+    lines = [f"/run/numberOfThreads {cfg.run.threads}", f"/random/setSeeds {cfg.run.seed} {cfg.run.seed + 1}"]
+    if not cfg.run.optical:
+        lines += [f"/process/optical/processActivation {p} false"
+                  for p in ("Cerenkov", "Scintillation", "OpAbsorption", "OpRayleigh", "OpBoundary")]
+    lines += ["/run/initialize"]
     if not geometry_only:
-        s = cfg.source
-        lines += [
-            f"/gps/particle {s.particle}",
-            f"/gps/energy {s.energy_MeV} MeV",
-            "/gps/pos/type Point",
-            "/gps/pos/centre {} {} {} mm".format(*s.position),
-            "/gps/direction {} {} {}".format(*s.direction),
-            f"/run/beamOn {cfg.run.events}",
-        ]
+        lines += [f"/run/beamOn {cfg.run.events}"]
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -46,6 +43,10 @@ def run(config_path, geometry_only: bool = False, out_root: Path | None = None) 
     shutil.copy(config_path, out / "config.yaml")
     write_geometry(cfg, out / "geometry.json")
     write_macro(cfg, out / "run.mac", geometry_only)
+    args = [str(BIN), "geometry.json", "run.mac"]
+    if not geometry_only:
+        (out / "source.json").write_text(json.dumps(source_spec(cfg.source), indent=1))
+        args.append("source.json")
     (out / "provenance.json").write_text(
         json.dumps(
             {
@@ -57,7 +58,7 @@ def run(config_path, geometry_only: bool = False, out_root: Path | None = None) 
             indent=1,
         )
     )
-    r = subprocess.run([str(BIN), "geometry.json", "run.mac"], cwd=out, capture_output=True, text=True)
+    r = subprocess.run(args, cwd=out, capture_output=True, text=True)
     (out / "sim.log").write_text(r.stdout + r.stderr)
     if r.returncode != 0:
         tail = "\n".join((r.stdout + r.stderr).splitlines()[-15:])

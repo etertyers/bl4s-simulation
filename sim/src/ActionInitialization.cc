@@ -6,7 +6,7 @@
 
 void ActionInitialization::BuildForMaster() const { SetUserAction(new RunAction()); }
 void ActionInitialization::Build() const {
-  SetUserAction(new PrimaryGenerator());
+  if (!fSource.empty()) SetUserAction(new PrimaryGenerator(fSource));
   SetUserAction(new RunAction());
   auto* ea = new EventAction();
   SetUserAction(ea);

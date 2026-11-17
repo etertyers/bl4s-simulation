@@ -112,8 +112,9 @@ def build_geometry(cfg: Config) -> dict:
     for v in vols:
         for a in range(3):
             ext[a] = max(ext[a], abs(v["center"][a]) + v["half"][a])
-    for a in range(3):
-        ext[a] = max(ext[a], abs(cfg.source.position[a]))
+    for pt in cfg.source.extent_points():
+        for a in range(3):
+            ext[a] = max(ext[a], abs(pt[a]))
     world_half = [e + WORLD_MARGIN for e in ext]
     names = ({"air"} | {v["material"] for v in vols}) - {"coupling_layer"}
     materials = {n: resolve_material(n) for n in sorted(names)}

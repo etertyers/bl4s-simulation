@@ -83,7 +83,7 @@ def _seg3(tmp_path, name, barrier_preset, slab_preset, thickness=0.5):
     d = yaml.safe_load((ROOT / "configs" / "baseline.yaml").read_text())
     d["segmentation"] = dict(SEG3, barrier_thickness=thickness)
     d["surfaces"] = {"slab": slab_preset, "barrier": barrier_preset}
-    d["source"]["position"] = [-16.5, 0.0, 50.0]
+    d["source"]["hit"] = [-16.5, 0.0]
     d["run"]["events"] = 30
     return _run(d, tmp_path, name)
 
