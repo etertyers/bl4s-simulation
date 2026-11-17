@@ -1,13 +1,15 @@
 """Turn a validated Config into a flat list of placed boxes (mm) plus resolved materials."""
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
 
 import yaml
 
-from bl4s.config import DATA_DIR, Config, ConfigError, material_path
+from bl4s.config import DATA_DIR, Config, ConfigError, material_path, surface_path
+from bl4s.optics import parse_material_optics, parse_surface
 
 _FORMULA = re.compile(r"([A-Z][a-z]?)(\d*)")
 EPS = 1e-6
@@ -25,7 +27,8 @@ def resolve_material(name: str) -> dict:
         raise ConfigError(f"missing material file {p}")
     d = yaml.safe_load(p.read_text())
     if "nist" in d:
-        return {"name": name, "nist": d["nist"], "scintillator": bool(d.get("scintillator", False))}
+        return {"name": name, "nist": d["nist"], "scintillator": bool(d.get("scintillator", False)),
+                "optics": parse_material_optics(p, d.get("optics"))}
     table = _elements()
     frac: dict = {}
     for comp in d["components"]:
@@ -43,8 +46,16 @@ def resolve_material(name: str) -> dict:
         "name": name,
         "density_g_cm3": d["density_g_cm3"],
         "scintillator": bool(d.get("scintillator", False)),
+        "optics": parse_material_optics(p, d.get("optics")),
         "elements": [{"symbol": el, "Z": table[el]["Z"], "mass_fraction": f / total} for el, f in frac.items()],
     }
+
+
+def resolve_surface(name: str) -> dict:
+    p = surface_path(name)
+    if not p.is_file():
+        raise ConfigError(f"missing surface file {p}")
+    return parse_surface(p, yaml.safe_load(p.read_text()))
 
 
 def _box(name, kind, material, lo, hi, scint=False):
@@ -66,12 +77,15 @@ def build_geometry(cfg: Config) -> dict:
     wx = (sx - (seg.nx - 1) * pitch) / seg.nx
     wy = (sy - (seg.ny - 1) * pitch) / seg.ny
     nseg = seg.nx * seg.ny
+    if nseg > 64:
+        raise ConfigError(f"segmentation: {nseg} segments, at most 64 are supported (origin tracking uses a 64-bit mask)")
     for i in range(seg.nx):
         for j in range(seg.ny):
             x0 = -sx / 2 + i * (wx + pitch)
             y0 = -sy / 2 + j * (wy + pitch)
             name = "Slab" if nseg == 1 else f"Seg_{i}_{j}"
             vols.append(_box(name, "segment", cfg.slab.material, (x0, y0, -sz), (x0 + wx, y0 + wy, 0.0), True))
+            vols[-1]["segment_index"] = i * seg.ny + j
     if seg.barrier_thickness > 0:
         for i in range(seg.nx - 1):
             xb = -sx / 2 + (i + 1) * wx + i * pitch + seg.gap
@@ -88,11 +102,12 @@ def build_geometry(cfg: Config) -> dict:
     for k, (x, y) in enumerate(cfg.sipm.positions):
         z0 = pz
         if ct > 0:
-            vols.append(_box(f"Coupling_{k}", "coupling", cfg.coupling.material,
+            vols.append(_box(f"Coupling_{k}", "coupling", "coupling_layer",
                              (x - hx, y - hy, z0), (x + hx, y + hy, z0 + ct)))
             z0 += ct
         vols.append(_box(f"SiPM_{k}", "sipm", cfg.sipm.material,
                          (x - hx, y - hy, z0), (x + hx, y + hy, z0 + 2 * hz)))
+        vols[-1]["sipm_index"] = k
     ext = [0.0, 0.0, 0.0]
     for v in vols:
         for a in range(3):
@@ -100,14 +115,38 @@ def build_geometry(cfg: Config) -> dict:
     for a in range(3):
         ext[a] = max(ext[a], abs(cfg.source.position[a]))
     world_half = [e + WORLD_MARGIN for e in ext]
-    names = {"air"} | {v["material"] for v in vols}
+    names = ({"air"} | {v["material"] for v in vols}) - {"coupling_layer"}
+    materials = {n: resolve_material(n) for n in sorted(names)}
+    if cfg.coupling.thickness > 0:
+        # Generic coupling layer: the chosen base material, but with the index and absorption length from the config.
+        c = cfg.coupling
+        layer = copy.deepcopy(resolve_material(c.material))
+        layer["name"] = "coupling_layer"
+        layer["optics"] = {
+            "rindex": [[250.0, c.index], [800.0, c.index]],
+            "abs_length_mm": [[250.0, c.absorption_length], [800.0, c.absorption_length]],
+        }
+        materials["coupling_layer"] = layer
+    _check_optics(cfg, materials)
     return {
         "world": {"material": "air", "half": world_half},
-        "materials": {n: resolve_material(n) for n in sorted(names)},
-        "surfaces": {"slab": cfg.surfaces.slab, "barrier": cfg.surfaces.barrier},
+        "materials": materials,
+        "surfaces": {"slab": resolve_surface(cfg.surfaces.slab), "barrier": resolve_surface(cfg.surfaces.barrier)},
         "coupling": cfg.coupling.model_dump(),
         "volumes": vols,
     }
+
+
+def _check_optics(cfg: Config, materials: dict) -> None:
+    errs = []
+    slab = materials[cfg.slab.material]
+    if not slab["scintillator"] or not (slab["optics"] or {}).get("scintillation"):
+        errs.append(f"slab.material '{cfg.slab.material}' has no scintillation properties (data/materials/{cfg.slab.material}.yaml)")
+    for field, name in [("pad.material", cfg.pad.material), ("sipm.material", cfg.sipm.material), ("air (world)", "air")]:
+        if not materials[name]["optics"]:
+            errs.append(f"{field} '{name}' has no optics block (refractive index) in data/materials/{name}.yaml")
+    if errs:
+        raise ConfigError("; ".join(errs))
 
 
 def find_overlaps(volumes: list) -> list:

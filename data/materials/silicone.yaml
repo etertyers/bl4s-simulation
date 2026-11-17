@@ -4,3 +4,8 @@ name: silicone
 density_g_cm3: 1.1
 components:
   - {formula: C2H6OSi, mass_fraction: 1.0}
+
+# Optical properties. Wavelengths in nm, lengths in mm.
+optics:
+  rindex: [[300, 1.43], [700, 1.43]]                 # Eljen EJ-560 optical interface pad: n = 1.43; CONFIRM for the actual pad
+  abs_length_mm: [[300, 500.0], [700, 500.0]]        # PLACEHOLDER (thin pad, effect negligible)

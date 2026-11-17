@@ -1,5 +1,12 @@
-# UNIFIED surface preset (name recognised by config validation; optical parameters arrive in checkpoint 3).
+# UNIFIED surface preset, modelled as dielectric_metal: a photon reaching the wrap is reflected with probability
+# 'reflectivity' (specular spike / specular lobe / backscatter / Lambertian per the constants), otherwise absorbed.
+# The wrap is opaque: nothing is transmitted through it. Reflectivity 0.95: typical PTFE tape; thick PTFE reaches 0.98. CONFIRM.
 name: ptfe
-description: PTFE wrap, diffuse (Lambertian) reflector
+description: PTFE wrap/barrier, diffuse (Lambertian) reflector
+type: dielectric_metal
 model: unified
-finish: groundbackpainted
+finish: ground
+reflectivity: [[300, 0.95], [700, 0.95]]
+specular_lobe: 0.0
+specular_spike: 0.0
+backscatter: 0.0

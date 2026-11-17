@@ -5,3 +5,19 @@ scintillator: true
 density_g_cm3: 1.023
 components:
   - {formula: C9H10, mass_fraction: 1.0}
+
+# Optical properties (Eljen EJ-200 datasheet values). Wavelengths in nm, lengths in mm, times in ns.
+optics:
+  rindex: [[300, 1.58], [700, 1.58]]                 # EJ-200: n = 1.58
+  abs_length_mm: [[300, 1.0], [370, 1.0], [380, 50.0], [390, 500.0], [400, 3800.0], [700, 3800.0]]
+                                                       # EJ-200: bulk attenuation length 380 cm
+  rayleigh_length_mm: [[300, 949.0], [400, 3000.0], [500, 7324.0], [700, 28137.0]]   # PLACEHOLDER, as polystyrene
+  scintillation:
+    yield_per_MeV: 10000                               # EJ-200: 10,000 photons per MeV electron
+    spectrum: [[380, 0.05], [390, 0.15], [400, 0.35], [410, 0.65], [420, 0.95], [425, 1.0], [430, 0.97],
+               [440, 0.80], [450, 0.55], [460, 0.35], [470, 0.20], [480, 0.10], [490, 0.05], [500, 0.02]]
+                                                       # EJ-200 emission, peak 425 nm; digitised approximately
+    fast_time_ns: 2.1                                  # EJ-200 decay time 2.1 ns
+    rise_time_ns: 0.9                                  # EJ-200 rise time 0.9 ns
+    resolution_scale: 1.0
+    birks_mm_per_MeV: 0.126

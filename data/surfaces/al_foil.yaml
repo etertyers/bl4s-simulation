@@ -1,5 +1,12 @@
-# UNIFIED surface preset (name recognised by config validation; optical parameters arrive in checkpoint 3).
+# UNIFIED surface preset, modelled as dielectric_metal: a photon reaching the wrap is reflected with probability
+# 'reflectivity' (specular spike / specular lobe / backscatter / Lambertian per the constants), otherwise absorbed.
+# The wrap is opaque: nothing is transmitted through it. Reflectivity 0.85: PLACEHOLDER for kitchen foil (clean Al is ~0.92); crumpled foil is partly diffuse. CONFIRM.
 name: al_foil
-description: Aluminium foil, mostly specular metallic reflector
+description: Aluminium foil, treated as a specular reflector
+type: dielectric_metal
 model: unified
-finish: polishedbackpainted
+finish: polished
+reflectivity: [[300, 0.85], [700, 0.85]]
+specular_lobe: 0.0
+specular_spike: 0.0
+backscatter: 0.0

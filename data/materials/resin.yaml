@@ -5,3 +5,18 @@ scintillator: true
 density_g_cm3: 1.17
 components:
   - {formula: C21H24O4, mass_fraction: 1.0}
+
+# Optical properties: ALL PLACEHOLDERS, CONFIRM when the casting resin and dopant loading are chosen.
+optics:
+  rindex: [[300, 1.56], [700, 1.56]]                 # cured DGEBA epoxy is typically 1.55-1.57
+  abs_length_mm: [[300, 1.0], [370, 1.0], [380, 50.0], [390, 300.0], [400, 1000.0], [700, 1000.0]]   # placeholder
+  rayleigh_length_mm: [[300, 949.0], [400, 3000.0], [500, 7324.0], [700, 28137.0]]   # placeholder
+  scintillation:
+    yield_per_MeV: 5000                                # placeholder: cast doped resin is usually dimmer than PS/PVT
+    spectrum: [[380, 0.05], [390, 0.15], [400, 0.35], [410, 0.65], [420, 0.95], [425, 1.0], [430, 0.97],
+               [440, 0.80], [450, 0.55], [460, 0.35], [470, 0.20], [480, 0.10], [490, 0.05], [500, 0.02]]
+                                                       # placeholder: assumes PPO/POPOP-type dopants
+    fast_time_ns: 2.5
+    rise_time_ns: 0.9
+    resolution_scale: 1.0
+    birks_mm_per_MeV: 0.126

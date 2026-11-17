@@ -15,7 +15,7 @@ def test_geant4_overlap_check_passes(name, tmp_path):
 
 def test_geant4_refuses_overlapping_geometry(tmp_path):
     box = lambda n, x: {"name": n, "kind": "segment", "material": "air", "center": [x, 0, 0],
-                        "half": [5, 5, 5], "scintillator": False}
+                        "half": [5, 5, 5], "scintillator": False, "segment_index": 0}
     geo = {"world": {"material": "air", "half": [50, 50, 50]}, "materials": {"air": {"name": "air", "nist": "G4_AIR"}},
            "volumes": [box("A", 0), box("B", 3)]}
     (tmp_path / "geometry.json").write_text(json.dumps(geo))

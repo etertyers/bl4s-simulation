@@ -1,0 +1,12 @@
+# UNIFIED surface preset, modelled as dielectric_metal: a photon reaching the wrap is reflected with probability
+# 'reflectivity' (specular spike / specular lobe / backscatter / Lambertian per the constants), otherwise absorbed.
+# The wrap is opaque: nothing is transmitted through it. Not a real wrap; used by the zero-leakage test.
+name: absorber
+description: "Perfect absorber (reflectivity 0), a diagnostic preset to prove there is no optical leakage"
+type: dielectric_metal
+model: unified
+finish: ground
+reflectivity: [[300, 0.0], [700, 0.0]]
+specular_lobe: 0.0
+specular_spike: 0.0
+backscatter: 0.0
