@@ -1,6 +1,7 @@
 #include "SteppingAction.hh"
 #include "DetectorConstruction.hh"
 #include "EventAction.hh"
+#include "TrackingAction.hh"
 #include "TrackInfo.hh"
 #include "G4AnalysisManager.hh"
 #include "G4LossTableManager.hh"
@@ -41,6 +42,10 @@ void SteppingAction::UserSteppingAction(const G4Step* s) {
   auto* prePV = pre->GetPhysicalVolume();
   if (!prePV) return;
   auto* preLV = prePV->GetLogicalVolume();
+  if (fTracking && fTracking->Recording()) {
+    const auto p = s->GetPostStepPoint()->GetPosition();
+    fTracking->AddPoint(p.x() / mm, p.y() / mm, p.z() / mm);
+  }
 
   if (track->GetDefinition() == G4OpticalPhoton::OpticalPhotonDefinition()) {
     // Detection: the photon is transmitted through a SiPM face. Reflections off the face do not count.
@@ -59,6 +64,7 @@ void SteppingAction::UserSteppingAction(const G4Step* s) {
     am->FillNtupleIColumn(1, 5, info ? info->process : 0);
     am->FillNtupleIColumn(1, 6, info && info->particleLeak ? 1 : 0);
     am->AddNtupleRow(1);
+    if (info) info->detectedSipm = sipm;
     track->SetTrackStatus(fStopAndKill);
     return;
   }

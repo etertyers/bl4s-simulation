@@ -45,6 +45,19 @@ void RunAction::BeginOfRunAction(const G4Run*) {
   am->CreateNtupleDColumn("dy");
   am->CreateNtupleDColumn("dz");
   am->FinishNtuple();
+  // ntuple 3: trajectories of selected events (event pictures); empty unless pictures.json lists events
+  am->CreateNtuple("tracks", "Trajectories of selected events");
+  am->CreateNtupleIColumn("event_id");
+  am->CreateNtupleIColumn("track_id");
+  am->CreateNtupleIColumn("parent_id");
+  am->CreateNtupleIColumn("pdg");
+  am->CreateNtupleIColumn("fate");    // 1 detected, 2 bulk absorption, 3 surface absorption, 4 left the world, 0 other
+  am->CreateNtupleIColumn("sipm");    // SiPM index for fate 1
+  am->CreateNtupleDColumn("energy_MeV");
+  am->CreateNtupleDColumn("x_mm", trkX);
+  am->CreateNtupleDColumn("y_mm", trkY);
+  am->CreateNtupleDColumn("z_mm", trkZ);
+  am->FinishNtuple();
   am->OpenFile("sim.root");
   if (G4Threading::IsMasterThread()) {
     std::cout << "bl4s_sim: threads=" << G4RunManager::GetRunManager()->GetNumberOfThreads()

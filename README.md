@@ -83,3 +83,10 @@ config, geometry, source, provenance and `sim.root`), `sweep.csv` (one row per p
 light yield, every crosstalk entry with its error) and `sweep_crosstalk.png`. All points use the base config's
 seed, so rerunning a sweep reproduces every ntuple bit for bit. Examples: `barrier_preset`, `coupling_index`,
 `hit_position`.
+
+## Event pictures (checkpoint 7)
+`pictures: {events: [0, 3], photon_sample: 300}` in a config stores the trajectories of the listed events in the
+`tracks` ntuple (every non-optical track plus the first `photon_sample` optical photons, each with a fate: detected
+at a SiPM, absorbed in the bulk, absorbed at a surface, left the world). `python -m bl4s pictures out/<run_id>
+[--events 0 3] [--max-photons 250]` renders `plots/event_<id>.png`: geometry outline, charged tracks, photon paths
+coloured by fate. Suspended tracks (Geant4 tracks secondaries first) are stitched back into one trajectory.

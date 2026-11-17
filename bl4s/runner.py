@@ -50,6 +50,11 @@ def run(config_path, geometry_only: bool = False, out_root: Path | None = None, 
     if not geometry_only:
         (out / "source.json").write_text(json.dumps(source_spec(cfg.source), indent=1))
         args.append("source.json")
+        if cfg.pictures.events:
+            if max(cfg.pictures.events) >= cfg.run.events:
+                raise ConfigError(f"pictures.events {cfg.pictures.events}: event ids must be < run.events ({cfg.run.events})")
+            (out / "pictures.json").write_text(json.dumps(cfg.pictures.model_dump(), indent=1))
+            args.append("pictures.json")
     (out / "provenance.json").write_text(
         json.dumps(
             {

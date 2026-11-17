@@ -205,6 +205,18 @@ class Sr90Source(_SourceBase):
 Source = Annotated[Union[BeamSource, CosmicSource, Sr90Source], Field(discriminator="type")]
 
 
+class Pictures(_M):
+    """Trajectory recording for event pictures (checkpoint 7)."""
+    events: List[int] = Field(default_factory=list)  # event ids whose trajectories are stored in the 'tracks' ntuple
+    photon_sample: int = Field(300, ge=0)  # optical photons recorded per selected event (the first N created)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if any(e < 0 for e in self.events):
+            raise ValueError("pictures.events: event ids must be >= 0")
+        return self
+
+
 class Run(_M):
     events: int = Field(100, ge=1)
     threads: int = Field(4, ge=1)
@@ -221,6 +233,7 @@ class Config(_M):
     surfaces: Surfaces = Surfaces()
     source: Source = BeamSource(energy_MeV=1000.0)
     run: Run = Run()
+    pictures: Pictures = Pictures()
 
     @model_validator(mode="after")
     def _cross_checks(self):

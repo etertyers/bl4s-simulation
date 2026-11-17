@@ -19,6 +19,10 @@ def build_parser() -> argparse.ArgumentParser:
     w = sub.add_parser("sweep", help="Run a parameter sweep: one run + analysis per point, sweep.csv and plots")
     w.add_argument("target", help="sweep file (configs/sweeps/<name>.yaml)")
     w.add_argument("--no-plots", action="store_true")
+    pc = sub.add_parser("pictures", help="Render stored event trajectories as 3D PNGs")
+    pc.add_argument("target", help="run directory (out/<run_id>)")
+    pc.add_argument("--events", type=int, nargs="*", help="event ids to draw (default: all stored)")
+    pc.add_argument("--max-photons", type=int, default=300)
     for name, (help_, _cp) in _STUBS.items():
         s = sub.add_parser(name, help=help_)
         s.add_argument("target", help="config file or run directory")
@@ -40,6 +44,19 @@ def main(argv=None) -> int:
             print(f"light yield: {s['pe_per_MeV']:.1f} +- {s['pe_per_MeV_error']:.1f} pe/MeV over {s['n_events']} events; "
                   f"trigger fraction per SiPM: {', '.join(f'{t:.2f}' for t in s['trigger_fraction'])}")
             print(f"written: {args.target}/analysis/crosstalk.csv, summary.csv, per_event.csv")
+            return 0
+        if args.command == "pictures":
+            from pathlib import Path
+
+            from bl4s.pictures import load_tracks, render_event
+
+            ids = args.events or sorted(set(load_tracks(args.target)["event_id"].tolist()))
+            pdir = Path(args.target) / "plots"
+            pdir.mkdir(exist_ok=True)
+            for e in ids:
+                out = pdir / f"event_{e}.png"
+                c = render_event(args.target, e, out, max_photons=args.max_photons)
+                print(f"{out}: {c['charged']} charged tracks, {sum(v for k, v in c.items() if k != 'charged')} photons")
             return 0
         if args.command == "sweep":
             from bl4s.sweep import run_sweep
