@@ -9,6 +9,7 @@ void EventAction::BeginOfEventAction(const G4Event* ev) {
   fEventID = ev->GetEventID();
   fEdep = fEdepQ = 0.;
   fNScint = fNCer = fNOther = 0;
+  fHitSegment = -1;
   auto* am = G4AnalysisManager::Instance();
   for (int v = 0; v < ev->GetNumberOfPrimaryVertex(); ++v) {
     const auto* vtx = ev->GetPrimaryVertex(v);
@@ -35,5 +36,6 @@ void EventAction::EndOfEventAction(const G4Event* ev) {
   am->FillNtupleDColumn(0, 2, fEdepQ / MeV);
   am->FillNtupleIColumn(0, 3, static_cast<int>(fNScint));
   am->FillNtupleIColumn(0, 4, static_cast<int>(fNCer));
+  am->FillNtupleIColumn(0, 5, fHitSegment);
   am->AddNtupleRow(0);
 }

@@ -52,10 +52,32 @@ class Pad(_M):
     material: str = "silicone"
 
 
+SIPM_RESPONSE_KEYS = {"pde_scale", "fill_factor", "gain_spread", "dark_count_rate_MHz", "internal_crosstalk_prob",
+                      "afterpulse_prob", "afterpulse_tau_ns", "integration_window_ns", "threshold_pe"}
+
+
+def sipm_model_path(name: str) -> Path:
+    return DATA_DIR / "sipm" / f"{name}.yaml"
+
+
 class SiPM(_M):
     size: List[Pos] = Field(min_length=3, max_length=3)
     positions: List[List[float]] = Field(min_length=1)  # [x, y] of SiPM centre in the pad frame
     material: str = "silicon"
+    model: str = "onsemi_6mm"  # response model in data/sipm/<model>.yaml (used by the analysis, not by Geant4)
+    overrides: dict = Field(default_factory=dict)  # response parameters to override, e.g. {internal_crosstalk_prob: 0}
+
+    @model_validator(mode="after")
+    def _check_model(self):
+        if not sipm_model_path(self.model).is_file():
+            raise ValueError(f"sipm.model: no response file {sipm_model_path(self.model)} for '{self.model}'")
+        bad = set(self.overrides) - SIPM_RESPONSE_KEYS
+        if bad:
+            raise ValueError(f"sipm.overrides: unknown keys {sorted(bad)} (known: {sorted(SIPM_RESPONSE_KEYS)})")
+        for k, v in self.overrides.items():
+            if not isinstance(v, (int, float)) or isinstance(v, bool) or v < 0:
+                raise ValueError(f"sipm.overrides.{k}: must be a number >= 0, got {v!r}")
+        return self
 
 
 class Coupling(_M):

@@ -1,0 +1,14 @@
+# SiPM response model: onsemi MicroFJ-60035-TSV (J-series, 6.07 x 6.07 mm active, 22292 microcells of 35 um).
+# Values are the datasheet "typical" figures at 2.5 V overvoltage unless marked; CONFIRM for the bias actually used.
+# Source: onsemi J-Series SiPM Sensors datasheet (MICROJ-SERIES/D, rev. 8).
+name: onsemi_6mm
+pde_file: onsemi_6mm.csv       # PDE vs wavelength (includes fill factor)
+pde_scale: 1.0                 # multiplies the table (0 switches detection off; used by tests and sweeps)
+fill_factor: 1.0               # geometric fill factor is already inside the datasheet PDE; set < 1 only for a bare QE table
+gain_spread: 0.10              # relative sigma of the single-pe amplitude (gain non-uniformity + electronics); placeholder, CONFIRM
+dark_count_rate_MHz: 1.8       # 50 kHz/mm^2 typical x 36.9 mm^2 (datasheet: 50 typ, 150 max kHz/mm^2 at 2.5 V)
+internal_crosstalk_prob: 0.08  # probability that one avalanche triggers at least one neighbour (8% at 2.5 V, 25% at 6 V)
+afterpulse_prob: 0.0075        # 0.75% at 2.5 V (datasheet)
+afterpulse_tau_ns: 50.0        # afterpulse delay time constant; placeholder, CONFIRM
+integration_window_ns: 100.0   # charge integration gate after the particle arrival (front-end choice)
+threshold_pe: 1.5              # discriminator threshold in photoelectron units (front-end choice)

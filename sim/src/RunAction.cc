@@ -21,6 +21,7 @@ void RunAction::BeginOfRunAction(const G4Run*) {
   am->CreateNtupleDColumn("edep_quenched_MeV");   // after Birks quenching (what produces light)
   am->CreateNtupleIColumn("n_scint_photons");     // scintillation photons produced
   am->CreateNtupleIColumn("n_cerenkov_photons");  // Cerenkov photons produced
+  am->CreateNtupleIColumn("hit_segment");         // segment of the primary's first scintillator step (-1: none)
   am->FinishNtuple();
   // ntuple 1: one row per optical photon that reaches a SiPM
   am->CreateNtuple("photons", "Optical photons reaching a SiPM");

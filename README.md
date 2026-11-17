@@ -59,3 +59,17 @@ Each run writes `sim.root` with two ntuples:
   `data/sources/sr90_y90_beta.csv` (Sr-90 + Y-90 in equilibrium, `scripts/make_sr90_spectrum.py`).
 `run.optical: false` switches all optical processes off for fast generator or energy-deposit runs.
 The `primaries` ntuple in `sim.root` records every generated particle (energy, position, direction).
+
+## SiPM response and crosstalk analysis (checkpoint 5)
+`python -m bl4s analyse out/<run_id>` applies the SiPM model named by `sipm.model` (`data/sipm/<model>.yaml`,
+PDE table in the CSV it names; any key can be overridden per config with `sipm.overrides`) to the recorded photons:
+Bernoulli detection with PDE(wavelength) inside `integration_window_ns`, SiPM-internal crosstalk (Borel branching
+with P(at least one) = `internal_crosstalk_prob`), afterpulses, dark counts, Gaussian gain spread and `threshold_pe`.
+Each SiPM is assigned to the segment under its centre. The crosstalk matrix X(i->j) is, for events whose primary
+hit the segment of SiPM i, the photoelectrons in SiPM j per photoelectron in SiPM i, split into
+`direct` (light made in j's own segment by a particle that stayed there), `optical` (light made in another
+segment), `particle` (light made in j's segment by a particle that had crossed from another segment) and `sipm`
+(internal crosstalk + afterpulses + dark counts); `total` is their sum and the diagonal is 1 by construction.
+Errors are statistical (delta method over events). Outputs: `analysis/crosstalk.csv`, `analysis/summary.csv`
+(one row: matrix entries, light yield in primary pe/MeV, trigger fractions, model parameters),
+`analysis/per_event.csv`, `plots/crosstalk_matrix.png`, `plots/pulse_height.png`. Microcell saturation is not modelled.

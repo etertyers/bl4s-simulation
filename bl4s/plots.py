@@ -171,3 +171,63 @@ def plot_sources(beam_dir, cosmic_dir, sr90_dir, out_png, cosmic_spectrum="cosmi
     fig.tight_layout()
     fig.savefig(out_png, dpi=150, facecolor=SURFACE)
     plt.close(fig)
+
+
+# --- checkpoint 5: crosstalk matrix and pulse-height spectra -----------------------------------------------
+COMPONENT_COLORS = {"direct": "#2a78d6", "optical": "#eb6834", "particle": "#2e9e6b", "sipm": "#8a7bd6"}
+
+
+def plot_crosstalk_matrix(matrix, out_png, title="") -> None:
+    """Stacked bars of X(i->j) components per SiPM pair, with the total and its error."""
+    import numpy as np
+
+    pairs = sorted({(int(a), int(b)) for a, b in zip(matrix["from_sipm"], matrix["to_sipm"])})
+    fig, ax = plt.subplots(figsize=(max(6, 1.6 * len(pairs) + 2), 4.5), facecolor=SURFACE)
+    _style(ax)
+    x = np.arange(len(pairs))
+    bottom = np.zeros(len(pairs))
+    for comp, color in COMPONENT_COLORS.items():
+        vals = np.array([float(matrix[(matrix.from_sipm == i) & (matrix.to_sipm == j) & (matrix.component == comp)]["value"].iloc[0])
+                         for i, j in pairs])
+        vals = np.nan_to_num(vals)
+        ax.bar(x, vals, bottom=bottom, color=color, label=comp, width=0.6)
+        bottom += vals
+    tot = [matrix[(matrix.from_sipm == i) & (matrix.to_sipm == j) & (matrix.component == "total")].iloc[0] for i, j in pairs]
+    ax.errorbar(x, [t.value for t in tot], yerr=[t.error for t in tot], fmt="none", ecolor=INK, capsize=4, lw=1.2)
+    for k, t in enumerate(tot):
+        ax.text(x[k], t.value + 0.02, f"{t.value:.3f}", ha="center", va="bottom", color=INK, fontsize=9)
+    ax.set_xticks(x, [f"{i}→{j}" for i, j in pairs])
+    ax.set_xlabel("SiPM pair (hit segment of i → signal in j)", color=INK2)
+    ax.set_ylabel("photoelectrons in j per photoelectron in i", color=INK2)
+    ax.set_title("Crosstalk matrix X(i→j) by component", color=INK, loc="left", fontsize=11)
+    ax.legend(frameon=False, labelcolor=INK2, ncol=4, loc="upper right", fontsize=9)
+    ax.set_ylim(0, max(1.15, ax.get_ylim()[1]))
+    if title:
+        fig.suptitle(title, color=INK2, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out_png, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def plot_pulse_height(resp, model, out_png, title="") -> None:
+    """Pulse-height spectrum (signal in pe units, gain spread included) per SiPM with the threshold."""
+    import numpy as np
+
+    n_sipm = resp["signal_pe"].shape[1]
+    fig, axes = plt.subplots(1, n_sipm, figsize=(5.5 * n_sipm, 4.2), facecolor=SURFACE, squeeze=False)
+    hi = max(float(np.percentile(resp["signal_pe"], 99.5)) * 1.1, model.threshold_pe * 2, 5)
+    for j, ax in enumerate(axes[0]):
+        _style(ax)
+        s = resp["signal_pe"][:, j]
+        ax.hist(s, bins=np.linspace(0, hi, 50), color=SIPM_COLORS[j % 2], ec=SURFACE)
+        ax.axvline(model.threshold_pe, color=INK, ls="--", lw=1, label=f"threshold {model.threshold_pe} pe")
+        ax.set_xlabel("signal [pe]", color=INK2)
+        ax.set_ylabel("events", color=INK2)
+        ax.set_title(f"SiPM {j}: mean {s.mean():.1f} pe, triggered {100 * resp['triggered'][:, j].mean():.0f}%",
+                     color=INK, loc="left", fontsize=11)
+        ax.legend(frameon=False, labelcolor=INK2, fontsize=9)
+    if title:
+        fig.suptitle(title, color=INK2, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out_png, dpi=150, facecolor=SURFACE)
+    plt.close(fig)

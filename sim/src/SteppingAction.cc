@@ -71,6 +71,7 @@ void SteppingAction::UserSteppingAction(const G4Step* s) {
   }
   int seg = fDet->SegmentIndex(preLV);
   if (seg >= 0) info->segmentMask |= (std::uint64_t{1} << seg);
+  if (seg >= 0 && track->GetParentID() == 0) fEvent->SetHitSegment(seg);
   if (fDet->IsScintillator(preLV)) {
     double edep = s->GetTotalEnergyDeposit();
     fEvent->AddEdep(edep, G4LossTableManager::Instance()->EmSaturation()->VisibleEnergyDepositionAtAStep(s));
