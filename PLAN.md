@@ -69,6 +69,51 @@ Acceptance:
 - Docs: how to export from Onshape (one STL/STEP per part, mm).
 Depends on: 7.
 
+## 9. GUI shell and 3D geometry view
+Goal: `python -m bl4s gui` opens a browser app that draws the tile from a validated config.
+Acceptance:
+- `bl4s gui` CLI command launches Streamlit (`bl4s/gui/app.py`); `streamlit` and `plotly` added to `environment.yml`.
+- Plotly 3D view renders slab, segments, barriers, pad, coupling layer and SiPMs from any config in `configs/` (parametric; mesh parts shown by bounding box); rotate/zoom, colour by material, transparency toggle, hover labels.
+- Invalid config shows the validation message instead of a figure.
+- Tests (headless, no browser): figure builder returns the expected traces/extents for baseline and seg2x1 (box count, bounds match config); `streamlit.testing` AppTest loads the app without exceptions.
+Depends on: 8.
+
+## 10. Settings panel and presets
+Goal: edit every physical parameter in the GUI, 3D view updates live.
+Acceptance:
+- Controls generated from the pydantic schema: material dropdown (library), wrapping/barrier preset, coupling medium (air, grease, silicone pad, mineral oil, tape, custom index), segmentation, SiPM model, source (beam/cosmic/Sr-90, particle, energy, hit position), events, seed.
+- Hit position can be picked by clicking on the tile in a top-down view.
+- Validation errors are shown live next to the controls; Run stays disabled while invalid.
+- Save/load named presets as YAML in `configs/`.
+- Tests: config -> controls state -> config round-trips unchanged for all example configs; invalid input yields an error and no figure crash; preset save/load is lossless and refuses unsafe names.
+Depends on: 9.
+
+## 11. Run and 3D event display
+Goal: run a small simulation from the GUI and look at single events in 3D.
+Acceptance:
+- Run button launches `bl4s run` in a background process with progress bar and cancel; UI stays responsive; run dir is the normal `out/<run_id>/`.
+- Event picker, 3D display of charged tracks plus a capped sample of photon paths coloured by fate (SiPM 1, SiPM 2, absorbed, escaped), layer toggles.
+- Tests: run manager launches, reports progress, and cancels a 100-event run; track loader returns fate-labelled paths for a finished run; photon cap is respected.
+Depends on: 10.
+
+## 12. Results and A/B compare
+Goal: read results in the app and compare designs.
+Acceptance:
+- Crosstalk matrix with optical/particle/SiPM-internal/total breakdown and uncertainties, light yield, pulse-height spectra, reusing `analysis.py`.
+- Compare two saved configs or two runs side by side (difference with propagated errors).
+- Launch a one-parameter sweep from the GUI (reusing `sweep.py`) and plot it.
+- Tests: results loader matches `analyse` CSV numbers for a 100-event run; compare difference and error propagation checked on known values; GUI sweep builds the same sweep spec as the CLI.
+Depends on: 11.
+
+## 13. Polish and docs
+Goal: usable and robust for the team.
+Acceptance:
+- Export the 3D view and plots as high-resolution PNGs.
+- README user guide with screenshots (`docs/plots/gui/`).
+- Headless tests for GUI logic: config <-> controls round-trip, run launching, result loading.
+- Graceful errors, no tracebacks in the UI: failed run, missing data file, no Geant4 build (message says how to build).
+Depends on: 12.
+
 ## Progress log
 <!-- Append 2-3 lines per checkpoint: date, checkpoint, what was done, PR link, open issues. -->
 - 2026-11-13, Checkpoint 1 (Environment and skeleton): env, Geant4 app (100 x 1 GeV mu-, 50x50x10 mm polystyrene, MT, ROOT edep ntuple), `bl4s` CLI stub, tests. 100 events: mean 1.92 MeV, MPV 1.62 MeV. PR: see GitHub (branch `cp1-environment-skeleton`). Open: conda env needed `expat`/`zlib` dev packages plus explicit CMake paths on macOS; ntfy skipped (NTFY_TOPIC unset).
