@@ -8,8 +8,9 @@
 #include <iostream>
 
 int main(int argc, char** argv) {
-  if (argc != 3) {
-    std::cerr << "usage: bl4s_sim <geometry.json> <macro>" << std::endl;
+  if (argc < 3 || argc > 5) {
+    std::cerr << "usage: bl4s_sim <geometry.json> <macro> [source.json [pictures.json]]   (no source: geometry check only)"
+              << std::endl;
     return 2;
   }
   auto* rm = G4RunManagerFactory::CreateRunManager(G4RunManagerType::Default);
@@ -34,7 +35,7 @@ int main(int argc, char** argv) {
   op->SetCerenkovMaxPhotonsPerStep(100);
   op->SetCerenkovMaxBetaChange(10.0);
   rm->SetUserInitialization(physics);
-  rm->SetUserInitialization(new ActionInitialization(det));
+  rm->SetUserInitialization(new ActionInitialization(det, argc >= 4 ? argv[3] : "", argc == 5 ? argv[4] : ""));
   G4UImanager::GetUIpointer()->ApplyCommand(std::string("/control/execute ") + argv[2]);
   delete rm;
   return 0;

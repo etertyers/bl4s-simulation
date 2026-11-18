@@ -1,0 +1,18 @@
+# Baseline tile built from STL meshes (cad/stl/baseline) instead of the parametric boxes. Units: mm, MeV.
+slab: {size: [50, 50, 10], material: polystyrene_ppo_popop}   # kept for the pad/SiPM checks; replaced by the mesh
+pad: {size: [16, 8, 1], material: silicone}
+sipm:
+  size: [7.13, 7.13, 0.7]
+  positions: [[-4, 0], [4, 0]]
+  material: silicon
+coupling: {thickness: 0.0, index: 1.46, absorption_length: 1000.0}
+surfaces: {slab: bare, barrier: ptfe}
+source: {type: beam, particle: mu-, momentum_MeV: 1000, hit: [0, 0], direction: [0, 0, -1], start_z: 50}
+run: {events: 100, threads: 4, seed: 12345}
+meshes:
+  replace: [slab, pad, sipm]
+  parts:
+    - {name: Slab, file: cad/stl/baseline/slab.stl, kind: segment, segment_index: 0, material: polystyrene_ppo_popop}
+    - {name: Pad, file: cad/stl/baseline/pad.stl, kind: pad, material: silicone}
+    - {name: SiPM_0, file: cad/stl/baseline/sipm_0.stl, kind: sipm, sipm_index: 0, material: silicon}
+    - {name: SiPM_1, file: cad/stl/baseline/sipm_1.stl, kind: sipm, sipm_index: 1, material: silicon}

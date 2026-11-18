@@ -1,0 +1,14 @@
+# Rest masses in MeV, used to convert a beam momentum into kinetic energy for the generator.
+# Source: PDG 2022 (Particle Data Group, Prog. Theor. Exp. Phys. 2022, 083C01).
+masses_MeV:
+  e-: 0.51099895
+  e+: 0.51099895
+  mu-: 105.6583755
+  mu+: 105.6583755
+  pi-: 139.57039
+  pi+: 139.57039
+  kaon-: 493.677
+  kaon+: 493.677
+  proton: 938.27208816
+  anti_proton: 938.27208816
+  gamma: 0.0

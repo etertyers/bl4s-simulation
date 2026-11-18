@@ -1,0 +1,21 @@
+# Photon detection efficiency vs wavelength for the onsemi MicroFJ-60035-TSV (J-series, 6 mm, 35 um microcells)
+# at 2.5 V overvoltage. Values read off the datasheet PDE figure (onsemi "J-Series SiPM Sensors" datasheet,
+# rev. 8, figure "PDE vs wavelength"); the datasheet PDE already includes the fill factor. CONFIRM against the
+# operating overvoltage actually used (PDE at 6 V overvoltage is about 50% at 420 nm).
+wavelength_nm,pde
+300,0.08
+320,0.15
+350,0.25
+380,0.33
+400,0.37
+420,0.38
+450,0.37
+500,0.32
+550,0.27
+600,0.21
+650,0.16
+700,0.12
+750,0.08
+800,0.05
+850,0.03
+900,0.015

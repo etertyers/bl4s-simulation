@@ -26,7 +26,7 @@ Env vars I supply: `NTFY_TOPIC`. At the start of each task check it is set and `
 - Test: `pytest -q` (focused: `pytest -q tests/test_<area>.py`)
 
 ## Architecture
-- `sim/` C++ Geant4 app. `DetectorConstruction` builds boxes from a generated geometry macro/JSON; `materials/` and `surfaces/` read property tables; `PrimaryGenerator` uses GPS; `SteppingAction` records optical photons reaching a SiPM face (event, sipm id, time, wavelength, origin segment, origin process, whether the creating charged particle crossed a segment boundary).
+- `sim/` C++ Geant4 app. `DetectorConstruction` builds boxes from a generated geometry macro/JSON; `materials/` and `surfaces/` read property tables; `PrimaryGenerator` samples primaries from `source.json` (beam, cosmic, Sr-90; GPS was dropped in cp4 because its user histograms were not reproducible in MT); `SteppingAction` records optical photons reaching a SiPM face (event, sipm id, time, wavelength, origin segment, origin process, whether the creating charged particle crossed a segment boundary).
 - `bl4s/` Python package: `config.py` (schema + validation), `runner.py`, `sipm.py` (PDE from CSV, dark counts, internal crosstalk, gain spread, threshold), `analysis.py`, `plots.py`, `cli.py`.
 - `data/materials/*.yaml`, `data/surfaces/*.yaml` (UNIFIED presets: ptfe, esr, al_foil, tyvek, paper, bare), `data/sipm/*.csv|yaml`, `configs/` example runs.
 - `cad/` Onshape STEP exports (reference only until the mesh-import checkpoint).

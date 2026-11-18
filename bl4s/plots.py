@@ -94,3 +94,182 @@ def plot_photon_split(out_dir, out_png, title="") -> dict:
     plt.close(fig)
     return {"mean_total": float(total.mean()), "mean_frac_sipm1": float(frac.mean()),
             "sem_frac_sipm1": float(frac.std(ddof=1) / np.sqrt(len(frac)))}
+
+
+# --- checkpoint 4: generated primaries against their inputs -------------------------------------------------
+def load_primaries(out_dir):
+    import uproot
+
+    with uproot.open(Path(out_dir) / "sim.root") as f:
+        return f["primaries"].arrays(library="np")
+
+
+def _style(ax):
+    ax.set_facecolor(SURFACE)
+    ax.grid(color="#e4e3df", lw=0.6)
+    ax.set_axisbelow(True)
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+    ax.tick_params(colors=INK2)
+
+
+def plot_sources(beam_dir, cosmic_dir, sr90_dir, out_png, cosmic_spectrum="cosmic_muon_spectrum.csv",
+                 sr90_spectrum="sr90_y90_beta.csv") -> None:
+    """2x3 panel: energy and angle of the generated primaries for beam, cosmic and Sr-90 runs, with the inputs."""
+    import numpy as np
+
+    from bl4s.sources import read_spectrum
+
+    fig, axes = plt.subplots(2, 3, figsize=(13, 7), facecolor=SURFACE)
+    for ax in axes.flat:
+        _style(ax)
+    # beam: spot and divergence
+    b = load_primaries(beam_dir)
+    axes[0, 0].scatter(b["x_mm"], b["y_mm"], s=6, color=SIPM_COLORS[0], alpha=0.6)
+    axes[0, 0].set_xlabel("x at start plane [mm]", color=INK2)
+    axes[0, 0].set_ylabel("y [mm]", color=INK2)
+    axes[0, 0].set_title("Beam spot", color=INK, loc="left", fontsize=11)
+    axes[0, 0].set_aspect("equal")
+    ang = np.degrees(np.arccos(np.clip(-b["dz"], -1, 1)))
+    axes[1, 0].hist(ang, bins=30, color=SIPM_COLORS[0], ec=SURFACE)
+    axes[1, 0].set_xlabel("angle to vertical [deg]", color=INK2)
+    axes[1, 0].set_title(f"Beam divergence (E = {b['energy_MeV'].mean():.1f} MeV)", color=INK, loc="left", fontsize=11)
+    # cosmic: energy spectrum (log) and zenith
+    c = load_primaries(cosmic_dir)
+    T, f = read_spectrum(cosmic_spectrum)
+    bins = np.logspace(np.log10(c["energy_MeV"].min()), np.log10(c["energy_MeV"].max()), 30)
+    axes[0, 1].hist(c["energy_MeV"], bins=bins, density=True, color=SIPM_COLORS[0], ec=SURFACE, label="generated")
+    m = (T >= bins[0]) & (T <= bins[-1])
+    axes[0, 1].plot(T[m], f[m] / np.trapezoid(f[m], T[m]), color=INK, lw=1.2, label="input spectrum")
+    axes[0, 1].set_xscale("log")
+    axes[0, 1].set_yscale("log")
+    axes[0, 1].set_xlabel("muon kinetic energy [MeV]", color=INK2)
+    axes[0, 1].set_title("Cosmic muon energy", color=INK, loc="left", fontsize=11)
+    axes[0, 1].legend(frameon=False, labelcolor=INK2)
+    cz = -c["dz"]
+    h, e = np.histogram(cz, bins=20, range=(0, 1), density=True)
+    axes[1, 1].stairs(h, e, fill=True, color=SIPM_COLORS[0])
+    x = np.linspace(0, 1, 200)
+    axes[1, 1].plot(x, 3 * x ** 2, color=INK, lw=1.2, label="cos$^2$ per solid angle = 3 cos$^2$ dcos")
+    axes[1, 1].set_xlabel("cos(zenith)", color=INK2)
+    axes[1, 1].set_title("Cosmic zenith angle", color=INK, loc="left", fontsize=11)
+    axes[1, 1].legend(frameon=False, labelcolor=INK2, fontsize=8)
+    # sr90: energy spectrum and cone
+    s = load_primaries(sr90_dir)
+    T, f = read_spectrum(sr90_spectrum)
+    axes[0, 2].hist(s["energy_MeV"], bins=np.linspace(0, 2.3, 47), density=True, color=SIPM_COLORS[1], ec=SURFACE,
+                    label="generated")
+    axes[0, 2].plot(T, f, color=INK, lw=1.2, label="input spectrum")
+    axes[0, 2].set_xlabel("electron kinetic energy [MeV]", color=INK2)
+    axes[0, 2].set_title("Sr-90/Y-90 beta energy", color=INK, loc="left", fontsize=11)
+    axes[0, 2].legend(frameon=False, labelcolor=INK2)
+    ang = np.degrees(np.arccos(np.clip(-s["dz"], -1, 1)))
+    axes[1, 2].hist(ang, bins=30, color=SIPM_COLORS[1], ec=SURFACE)
+    axes[1, 2].set_xlabel("angle to collimator axis [deg]", color=INK2)
+    axes[1, 2].set_title("Sr-90 collimator cone", color=INK, loc="left", fontsize=11)
+    fig.suptitle("Checkpoint 4: generated primaries vs. configured sources (optical physics off)", color=INK)
+    fig.tight_layout()
+    fig.savefig(out_png, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+# --- checkpoint 5: crosstalk matrix and pulse-height spectra -----------------------------------------------
+COMPONENT_COLORS = {"direct": "#2a78d6", "optical": "#eb6834", "particle": "#2e9e6b", "sipm": "#8a7bd6"}
+
+
+def plot_crosstalk_matrix(matrix, out_png, title="") -> None:
+    """Stacked bars of X(i->j) components per SiPM pair, with the total and its error."""
+    import numpy as np
+
+    pairs = sorted({(int(a), int(b)) for a, b in zip(matrix["from_sipm"], matrix["to_sipm"])})
+    fig, ax = plt.subplots(figsize=(max(6, 1.6 * len(pairs) + 2), 4.5), facecolor=SURFACE)
+    _style(ax)
+    x = np.arange(len(pairs))
+    bottom = np.zeros(len(pairs))
+    for comp, color in COMPONENT_COLORS.items():
+        vals = np.array([float(matrix[(matrix.from_sipm == i) & (matrix.to_sipm == j) & (matrix.component == comp)]["value"].iloc[0])
+                         for i, j in pairs])
+        vals = np.nan_to_num(vals)
+        ax.bar(x, vals, bottom=bottom, color=color, label=comp, width=0.6)
+        bottom += vals
+    tot = [matrix[(matrix.from_sipm == i) & (matrix.to_sipm == j) & (matrix.component == "total")].iloc[0] for i, j in pairs]
+    ax.errorbar(x, [t.value for t in tot], yerr=[t.error for t in tot], fmt="none", ecolor=INK, capsize=4, lw=1.2)
+    for k, t in enumerate(tot):
+        ax.text(x[k], t.value + 0.02, f"{t.value:.3f}", ha="center", va="bottom", color=INK, fontsize=9)
+    ax.set_xticks(x, [f"{i}→{j}" for i, j in pairs])
+    ax.set_xlabel("SiPM pair (hit segment of i → signal in j)", color=INK2)
+    ax.set_ylabel("photoelectrons in j per photoelectron in i", color=INK2)
+    ax.set_title("Crosstalk matrix X(i→j) by component", color=INK, loc="left", fontsize=11)
+    ax.legend(frameon=False, labelcolor=INK2, ncol=4, loc="upper right", fontsize=9)
+    ax.set_ylim(0, max(1.15, ax.get_ylim()[1]))
+    if title:
+        fig.suptitle(title, color=INK2, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out_png, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def plot_pulse_height(resp, model, out_png, title="") -> None:
+    """Pulse-height spectrum (signal in pe units, gain spread included) per SiPM with the threshold."""
+    import numpy as np
+
+    n_sipm = resp["signal_pe"].shape[1]
+    fig, axes = plt.subplots(1, n_sipm, figsize=(5.5 * n_sipm, 4.2), facecolor=SURFACE, squeeze=False)
+    hi = max(float(np.percentile(resp["signal_pe"], 99.5)) * 1.1, model.threshold_pe * 2, 5)
+    for j, ax in enumerate(axes[0]):
+        _style(ax)
+        s = resp["signal_pe"][:, j]
+        ax.hist(s, bins=np.linspace(0, hi, 50), color=SIPM_COLORS[j % 2], ec=SURFACE)
+        ax.axvline(model.threshold_pe, color=INK, ls="--", lw=1, label=f"threshold {model.threshold_pe} pe")
+        ax.set_xlabel("signal [pe]", color=INK2)
+        ax.set_ylabel("events", color=INK2)
+        ax.set_title(f"SiPM {j}: mean {s.mean():.1f} pe, triggered {100 * resp['triggered'][:, j].mean():.0f}%",
+                     color=INK, loc="left", fontsize=11)
+        ax.legend(frameon=False, labelcolor=INK2, fontsize=9)
+    if title:
+        fig.suptitle(title, color=INK2, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out_png, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+# --- checkpoint 6: sweeps -------------------------------------------------------------------------------------
+def plot_sweep(df, spec, out_png) -> None:
+    """Crosstalk vs the swept parameter: total X(i->j) for every off-diagonal pair with errors (left) and the
+    components of the first pair (right). Categorical parameters are placed at integer positions."""
+    import numpy as np
+
+    pcols = [c for c in df.columns if c.startswith("param:")]
+    xcol = pcols[0]
+    xs = df[xcol].tolist()
+    numeric = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in xs)
+    xv = np.array(xs, dtype=float) if numeric else np.arange(len(xs))
+    pairs = sorted({tuple(int(t) for t in c[2:].split("_")[0].split("to")) for c in df.columns
+                    if c.startswith("X_") and c.endswith("_total")})
+    pairs = [p for p in pairs if p[0] != p[1]] or pairs
+    fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4.5), facecolor=SURFACE)
+    for ax in (a, b):
+        _style(ax)
+    palette = ["#2a78d6", "#eb6834", "#2e9e6b", "#8a7bd6", "#d6a52a", "#52514e"]
+    for n, (i, j) in enumerate(pairs):
+        y, e = df[f"X_{i}to{j}_total"].to_numpy(float), df[f"X_{i}to{j}_total_err"].to_numpy(float)
+        a.errorbar(xv, y, yerr=e, marker="o", ms=4, lw=1.2, capsize=3, color=palette[n % len(palette)], label=f"{i}→{j}")
+    a.set_ylabel("X(i→j) total [pe in j / pe in i]", color=INK2)
+    a.set_title("Total crosstalk vs " + xcol[6:], color=INK, loc="left", fontsize=11)
+    a.legend(frameon=False, labelcolor=INK2, fontsize=9)
+    i, j = pairs[0]
+    for comp, color in COMPONENT_COLORS.items():
+        y, e = df[f"X_{i}to{j}_{comp}"].to_numpy(float), df[f"X_{i}to{j}_{comp}_err"].to_numpy(float)
+        b.errorbar(xv, y, yerr=e, marker="o", ms=4, lw=1.2, capsize=3, color=color, label=comp)
+    b.set_ylabel(f"X({i}→{j}) components", color=INK2)
+    b.set_title(f"Components of X({i}→{j})", color=INK, loc="left", fontsize=11)
+    b.legend(frameon=False, labelcolor=INK2, fontsize=9)
+    for ax in (a, b):
+        ax.set_xlabel(xcol[6:] + ("" if numeric else " (preset)"), color=INK2)
+        if not numeric:
+            ax.set_xticks(xv, [str(v) for v in xs])
+        ax.set_ylim(bottom=0)
+    fig.suptitle(f"Sweep '{spec.name}' on {spec.base}: {int(df['n_events'].iloc[0])} events per point", color=INK2, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out_png, dpi=150, facecolor=SURFACE)
+    plt.close(fig)

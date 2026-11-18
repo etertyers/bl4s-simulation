@@ -12,4 +12,5 @@ struct TrackInfo : public G4VUserTrackInformation {
   int originSegment = -1;
   int process = 0;
   bool particleLeak = false;
+  int detectedSipm = -1;  // set when the photon is counted at a SiPM face (used by the trajectory fate)
 };
