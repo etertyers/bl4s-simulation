@@ -63,7 +63,7 @@ def state_from_config(cfg: Config) -> dict:
         "coupling_index": d["coupling"]["index"], "coupling_thickness": d["coupling"]["thickness"],
         "sipm_model": d["sipm"]["model"],
         "source_type": src["type"], "particle": src["particle"],
-        "events": d["run"]["events"], "seed": d["run"]["seed"], "threads": d["run"]["threads"],
+        "events": d["run"]["events"], "pic_events": len(d["pictures"]["events"]), "photon_sample": d["pictures"]["photon_sample"], "seed": d["run"]["seed"], "threads": d["run"]["threads"],
     }
     if src["type"] == "beam":
         st["energy_kind"] = "momentum" if src["momentum_MeV"] is not None else "kinetic"
@@ -98,6 +98,10 @@ def build_config_dict(state: dict, base: dict) -> dict:
     d["sipm"]["model"] = state["sipm_model"]
     run = d["run"]
     run.update(events=state["events"], seed=state["seed"], threads=state["threads"])
+    pics = d["pictures"]
+    if state["pic_events"] != len(pics["events"]):
+        pics["events"] = list(range(state["pic_events"]))
+    pics["photon_sample"] = state["photon_sample"]
     stype = state["source_type"]
     src = d["source"]
     if src["type"] != stype:

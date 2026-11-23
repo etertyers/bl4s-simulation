@@ -9,6 +9,8 @@ import yaml
 
 from bl4s.config import ConfigError, load_config
 from bl4s.gui import settings as S
+from bl4s.gui.events3d import LAYERS, event_figure, stored_events
+from bl4s.gui.runmanager import RunManager, check_ready
 from bl4s.gui.geometry_view import KIND_LABELS, geometry_figure
 
 CONFIG_DIR = S.CONFIG_DIR
@@ -23,6 +25,8 @@ def load_config_file(path: Path):
 def _init_state(cfg) -> None:
     for k, v in S.state_from_config(cfg).items():
         st.session_state[f"s_{k}"] = v
+    if st.session_state["s_pic_events"] == 0:  # store a few trajectories by default so the 3D event display has data
+        st.session_state["s_pic_events"] = min(3, cfg.run.events)
     st.session_state["base"] = cfg.model_dump(mode="json")
 
 
@@ -49,6 +53,62 @@ def _pick_figure(cfg_dict: dict) -> go.Figure:
                       xaxis=dict(title="x (mm)", range=[-sx / 2 - 1, sx / 2 + 1]),
                       yaxis=dict(title="y (mm)", scaleanchor="x", range=[-sy / 2 - 1, sy / 2 + 1]))
     return fig
+
+
+def _run_controls(cfg, err, name: str) -> None:
+    mgr = st.session_state.setdefault("mgr", RunManager())
+    st.session_state["mgr_ready"] = check_ready()
+    if st.session_state["mgr_ready"]:
+        st.warning(st.session_state["mgr_ready"])
+    running = mgr.status().state == "running"
+    c = st.columns(2)
+    if c[0].button("Run simulation", disabled=err is not None or running or bool(st.session_state["mgr_ready"]), type="primary"):
+        try:
+            mgr.start(cfg, name=name)
+            st.session_state["was_running"] = True
+            st.rerun()
+        except (ConfigError, RuntimeError, OSError, ValueError) as e:
+            st.error(f"Could not start the run: {e}")
+    if c[1].button("Cancel", disabled=not running):
+        mgr.cancel()
+        st.rerun()
+
+    def show():
+        stt = mgr.status()
+        if stt.state == "running":
+            st.progress(stt.fraction, text=f"Running {stt.done}/{stt.total} events")
+        elif st.session_state.get("was_running"):
+            st.session_state["was_running"] = False
+            if stt.state == "done":
+                st.session_state["last_run"] = str(stt.run_dir)
+            st.rerun()
+        elif stt.state == "done":
+            st.success(f"Finished: {stt.run_dir.name}")
+        elif stt.state in ("failed", "cancelled"):
+            (st.error if stt.state == "failed" else st.warning)(stt.message)
+
+    st.fragment(show, run_every=1 if running else None)()
+
+
+def _event_tab() -> None:
+    run_dir = st.session_state.get("last_run")
+    if not run_dir:
+        st.info("Run a simulation to see single events here.")
+        return
+    try:
+        events = stored_events(run_dir)
+    except (ConfigError, OSError, ValueError) as e:
+        st.warning(f"No trajectories to show for {Path(run_dir).name}: {e}")
+        return
+    c = st.columns([1, 1, 2])
+    ev = c[0].selectbox("Event", events, key="ev_pick")
+    cap = c[1].slider("Max photon paths", 0, 2000, 300, 50, key="ev_cap")
+    layers = c[2].multiselect("Layers", LAYERS, default=LAYERS, key="ev_layers")
+    try:
+        st.plotly_chart(event_figure(run_dir, ev, layers=set(layers), max_photons=cap), width="stretch")
+    except (ConfigError, OSError, ValueError) as e:
+        st.error(str(e))
+    st.caption(f"Run: {Path(run_dir).name}")
 
 
 def main() -> None:
@@ -131,6 +191,9 @@ def main() -> None:
         c = st.columns(2)
         c[0].number_input("Events", key="s_events", min_value=1, step=100)
         c[1].number_input("Seed", key="s_seed", min_value=0, step=1)
+        c = st.columns(2)
+        c[0].number_input("Events with 3D tracks", key="s_pic_events", min_value=0, max_value=int(ss["s_events"]), step=1)
+        c[1].number_input("Photon paths stored per event", key="s_photon_sample", min_value=0, max_value=5000, step=100)
         st.header("3D view")
         colour_by = st.radio("Colour by", ["material", "kind"], horizontal=True)
         transparent = st.toggle("Transparent", value=True)
@@ -147,7 +210,7 @@ def main() -> None:
             st.error(f"Invalid settings:\n\n{err}")
         else:
             st.success("Settings are valid")
-        run_btn = st.button("Run simulation (available from checkpoint 11)", disabled=err is not None)
+        _run_controls(cfg, err, choice.stem)
         with st.expander("Save as preset"):
             name = st.text_input("Preset name", key="preset_name")
             over = st.checkbox("Overwrite if it exists")
@@ -162,14 +225,18 @@ def main() -> None:
             st.plotly_chart(_pick_figure(d), width="stretch", key="pick_chart", on_select="rerun",
                             selection_mode="points")
     with left:
-        if cfg is not None:
-            try:
-                fig = geometry_figure(cfg, opacity=0.35 if transparent else 1.0, colour_by=colour_by, labels=labels, show=set(shown))
-                st.plotly_chart(fig, width="stretch")
-            except (ConfigError, ValueError, OSError) as e:
-                st.error(f"Cannot build geometry: {e}")
-        else:
-            st.info("Fix the settings to see the 3D view.")
+        tab_geo, tab_ev = st.tabs(["Geometry", "Events"])
+        with tab_geo:
+            if cfg is not None:
+                try:
+                    fig = geometry_figure(cfg, opacity=0.35 if transparent else 1.0, colour_by=colour_by, labels=labels, show=set(shown))
+                    st.plotly_chart(fig, width="stretch")
+                except (ConfigError, ValueError, OSError) as e:
+                    st.error(f"Cannot build geometry: {e}")
+            else:
+                st.info("Fix the settings to see the 3D view.")
+        with tab_ev:
+            _event_tab()
 
 
 if __name__ == "__main__":
