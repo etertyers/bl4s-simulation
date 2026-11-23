@@ -32,7 +32,8 @@ Env vars I supply: `NTFY_TOPIC`. At the start of each task check it is set and `
 - `bl4s/` Python package: `config.py` (schema + validation), `runner.py`, `sipm.py` (PDE from CSV, dark counts, internal crosstalk, gain spread, threshold), `analysis.py`, `plots.py`, `cli.py`.
 - `bl4s/gui/` Streamlit app: config<->controls mapping, Plotly 3D geometry and event views, background run manager, results and A/B compare. No physics here, only calls into `config`, `runner`, `analysis`, `sweep`.
 - `data/materials/*.yaml`, `data/surfaces/*.yaml` (UNIFIED presets: ptfe, esr, al_foil, tyvek, paper, bare), `data/sipm/*.csv|yaml`, `configs/` example runs.
-- `cad/` Onshape STEP exports (reference only until the mesh-import checkpoint).
+- `bl4s/step.py` (cp15): STEP <-> config via conda-forge gmsh/cadquery, part-name role mapping YAML, metres->mm. `configs/designs/` presets A-E. `bl4s/gui/` has a Design dropdown and Designs tab.
+- `cad/` Onshape STEP exports.
 
 ## Conventions
 - Units: mm, ns, MeV, nm in all configs; convert once at the C++ boundary with CLHEP units.
@@ -42,7 +43,7 @@ Env vars I supply: `NTFY_TOPIC`. At the start of each task check it is set and `
 - Keep physics constants in data files with a source comment, not in code.
 
 ## Scope
-v1: parametric geometry with optional segmentation and barriers; material library (polystyrene+PPO+POPOP default, PVT, resin); scintillation + Birks; bulk absorption and Rayleigh; generic thin coupling layer (index, thickness, absorption); UNIFIED surface presets; sources: configurable beam, cosmic muons (cos^2), Sr-90/Y-90; SiPM response from CSV; photoelectrons + threshold; crosstalk matrix; sweeps; static event pictures; STEP/STL mesh import; interactive browser GUI (3D geometry, settings, runs, 3D events, results, A/B compare).
+v1: parametric geometry with optional segmentation and barriers; material library (polystyrene+PPO+POPOP default, PVT, resin); scintillation + Birks; bulk absorption and Rayleigh; generic thin coupling layer (index, thickness, absorption); UNIFIED surface presets; sources: configurable beam, cosmic muons (cos^2), Sr-90/Y-90; SiPM response from CSV; photoelectrons + threshold; crosstalk matrix; sweeps; static event pictures; design variants (list of coupling pads, dividers, SiPM spacing, presets A-E); STEP/STL mesh import and STEP round trip with Onshape (import-step, export-step); design study (A-E ranked); interactive browser GUI (3D geometry, settings, runs, 3D events, results, A/B compare).
 
 Out of scope: Qt/desktop viewer, WLS sheets, light guides, ESP32 or front-end electronics model, casing geometry, LUT-Davis tables.
 

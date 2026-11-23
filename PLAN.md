@@ -114,6 +114,36 @@ Acceptance:
 - Graceful errors, no tracebacks in the UI: failed run, missing data file, no Geant4 build (message says how to build).
 Depends on: 12.
 
+## 14. Design variants in config
+Goal: each SiPM can have its own coupling pad, with dividers and configurable SiPM spacing; preset designs A-E.
+Acceptance:
+- `geometry.pads` list (size, position, material per pad) replaces the single pad; old configs (`pad`, `pad.per_sipm`) still load and give identical geometry.
+- `geometry.dividers` between pads: air gap, reflective preset, or opaque; configurable SiPM spacing.
+- Validation refuses a SiPM not fully on a pad, and overlapping pads/dividers/parts, with clear messages.
+- Preset configs: A shared pad (current); B split pads with an air gap; C split pads with an opaque divider; D segmented slab with PTFE barrier and split pads; E like D with wider SiPM spacing.
+- GUI: Design dropdown loads A-E, all controls still editable.
+- Test: design D with an absorbing barrier and an opaque divider gives zero optical leakage (first investigate the cp12 open issue: absorber leakage 0.04-0.065 with separate pads).
+Depends on: 13.
+
+## 15. Onshape round trip
+Goal: STEP in, config out, and back to Onshape.
+Acceptance:
+- Direct STEP import, converted with a conda-forge tool (gmsh or cadquery; approved to add to `environment.yml`); units handled (Onshape STEP is metres).
+- Parts mapped to roles (scintillator, pad, sipm, barrier, reflector) by part name, with a small mapping YAML for names that do not match.
+- `python -m bl4s import-step cad/<file>.step` generates a config; `python -m bl4s export-step configs/<name>.yaml` writes a STEP for Onshape.
+- Tests: export baseline, re-import, same geometry and same crosstalk within errors; `cad/Scintillator_Pad_SiPM.step` imports as the baseline tile.
+- README: short Onshape section.
+Depends on: 14.
+
+## 16. Design study
+Goal: compare designs A-E for the proposal.
+Acceptance:
+- Designs A-E run with cosmic muons and the beam on a grid of hit positions.
+- Ranked table (crosstalk by component, light yield, uniformity) and comparison plots in `docs/plots/designs/`.
+- GUI Designs tab shows them.
+- `docs/design_study.md`: one-page summary for the proposal.
+Depends on: 15.
+
 ## Progress log
 <!-- Append 2-3 lines per checkpoint: date, checkpoint, what was done, PR link, open issues. -->
 - 2026-11-13, Checkpoint 1 (Environment and skeleton): env, Geant4 app (100 x 1 GeV mu-, 50x50x10 mm polystyrene, MT, ROOT edep ntuple), `bl4s` CLI stub, tests. 100 events: mean 1.92 MeV, MPV 1.62 MeV. PR: see GitHub (branch `cp1-environment-skeleton`). Open: conda env needed `expat`/`zlib` dev packages plus explicit CMake paths on macOS; ntfy skipped (NTFY_TOPIC unset).
