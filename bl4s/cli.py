@@ -23,6 +23,9 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument("target", help="run directory (out/<run_id>)")
     pc.add_argument("--events", type=int, nargs="*", help="event ids to draw (default: all stored)")
     pc.add_argument("--max-photons", type=int, default=300)
+    g = sub.add_parser("gui", help="Open the interactive browser app")
+    g.add_argument("--port", type=int, default=8501)
+    g.add_argument("--headless", action="store_true", help="do not open a browser window")
     for name, (help_, _cp) in _STUBS.items():
         s = sub.add_parser(name, help=help_)
         s.add_argument("target", help="config file or run directory")
@@ -34,6 +37,10 @@ def main(argv=None) -> int:
     if args.command in _STUBS:
         print(f"bl4s {args.command}: not implemented until checkpoint {_STUBS[args.command][1]}", file=sys.stderr)
         return 1
+    if args.command == "gui":
+        from bl4s.gui.launch import launch
+
+        return launch(port=args.port, headless=args.headless)
     try:
         if args.command == "analyse":
             from bl4s.analysis import analyse, format_table

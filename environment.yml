@@ -16,4 +16,7 @@ dependencies:
   - matplotlib
   - pydantic
   - pyyaml
+  - streamlit
+  - plotly
+  - python-kaleido
   - pytest
