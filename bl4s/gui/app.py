@@ -10,7 +10,8 @@ import yaml
 from bl4s.config import ConfigError, load_config
 from bl4s.gui import settings as S
 from bl4s.gui.events3d import LAYERS, event_figure, stored_events
-from bl4s.gui.runmanager import RunManager, check_ready
+from bl4s.gui import results as R
+from bl4s.gui.runmanager import RunManager, RunQueue, SweepManager, check_ready
 from bl4s.gui.geometry_view import KIND_LABELS, geometry_figure
 
 CONFIG_DIR = S.CONFIG_DIR
@@ -109,6 +110,153 @@ def _event_tab() -> None:
     except (ConfigError, OSError, ValueError) as e:
         st.error(str(e))
     st.caption(f"Run: {Path(run_dir).name}")
+
+
+def _run_label(p) -> str:
+    return Path(p).name
+
+
+@st.cache_data(show_spinner="Analysing run...")
+def _results(run_dir: str, mtime: float):
+    return R.load_results(run_dir)
+
+
+def _show_results(run_dir) -> dict | None:
+    try:
+        res = _results(str(run_dir), Path(run_dir, "sim.root").stat().st_mtime)
+    except (ConfigError, OSError, ValueError) as e:
+        st.error(str(e))
+        return None
+    n = R.summary_numbers(res)
+    c = st.columns(3)
+    c[0].metric("Light yield (pe/MeV)", f"{n['pe_per_MeV']:.0f} ± {n['pe_per_MeV_error']:.0f}")
+    c[1].metric("Events", n["events"])
+    c[2].metric("Trigger fraction", ", ".join(f"{t:.2f}" for t in n["trigger_fraction"]))
+    st.plotly_chart(R.matrix_figure(res["matrix"]), width="stretch")
+    st.dataframe(R.matrix_table(res["matrix"]), hide_index=True)
+    if len(res["matrix"]["from_sipm"].unique()) > 1:
+        st.plotly_chart(R.breakdown_figure(res["matrix"]), width="stretch")
+    st.plotly_chart(R.pulse_height_figure(res), width="stretch")
+    return res
+
+
+def _results_tab() -> None:
+    runs = R.list_runs()
+    if not runs:
+        st.info("No finished runs in out/ yet. Press Run simulation.")
+        return
+    last = st.session_state.get("last_run")
+    idx = next((i for i, r in enumerate(runs) if str(r) == last), 0)
+    run_dir = st.selectbox("Run", runs, index=idx, format_func=_run_label, key="res_run")
+    # analysing a big run (10k events) takes minutes: only the run just finished here loads by itself
+    if str(run_dir) == last or st.session_state.get("res_loaded") == str(run_dir):
+        _show_results(run_dir)
+    elif st.button("Load results for this run"):
+        st.session_state["res_loaded"] = str(run_dir)
+        st.rerun()
+
+
+def _compare_tab(cfg, choice) -> None:
+    runs = R.list_runs()
+    st.subheader("Compare two runs")
+    if len(runs) < 2:
+        st.info("Need at least two finished runs.")
+    else:
+        c = st.columns(2)
+        ra = c[0].selectbox("A", runs, format_func=_run_label, key="cmp_a")
+        rb = c[1].selectbox("B", runs, index=min(1, len(runs) - 1), format_func=_run_label, key="cmp_b")
+        key = (str(ra), str(rb))
+        if st.button("Compare these runs"):
+            st.session_state["cmp_loaded"] = key
+        if st.session_state.get("cmp_loaded") != key:
+            st.caption("Analysis can take a while for large runs, so it starts on request.")
+            ra = None
+        try:
+            if ra is None:
+                raise StopIteration
+            a, b = _results(str(ra), Path(ra, "sim.root").stat().st_mtime), _results(str(rb), Path(rb, "sim.root").stat().st_mtime)
+            cmp = R.compare_matrices(a["matrix"], b["matrix"])
+            ly = R.compare_light_yield(a["summary"], b["summary"])
+        except StopIteration:
+            pass
+        except (ConfigError, OSError, ValueError) as e:
+            st.error(str(e))
+        else:
+            st.plotly_chart(R.compare_figure(cmp, "A", "B"), width="stretch")
+            st.caption(f"Light yield A {ly['a']:.0f}, B {ly['b']:.0f} pe/MeV; B - A = {ly['diff']:.0f} ± {ly['diff_error']:.0f}")
+            st.dataframe(cmp.round(4), hide_index=True)
+    st.subheader("Run two saved configs and compare")
+    files = S.list_presets()
+    c = st.columns(3)
+    ca = c[0].selectbox("Config A", files, format_func=lambda p: p.name, key="cfg_a")
+    cb = c[1].selectbox("Config B", files, index=min(1, len(files) - 1), format_func=lambda p: p.name, key="cfg_b")
+    q = st.session_state.setdefault("queue", RunQueue())
+    if c[2].button("Run A then B", disabled=q.busy or bool(check_ready())):
+        loaded = [S.load_preset(p) for p in (ca, cb)]
+        bad = [f"{p.name}: {e}" for p, (_, e) in zip((ca, cb), loaded) if e]
+        if bad:
+            st.error("; ".join(bad))
+        else:
+            q.submit([(f"A_{ca.stem}", loaded[0][0]), (f"B_{cb.stem}", loaded[1][0])])
+            st.rerun()
+
+    def show():
+        q.tick()
+        if q.busy:
+            stt = q.mgr.status()
+            st.progress(stt.fraction, text=f"{q.current}: {stt.done}/{stt.total} events")
+        elif q.error:
+            st.error(q.error)
+        elif len(q.finished) == 2:
+            st.success("Both runs done: choose them as A and B above.")
+            st.session_state["cmp_ready"] = [str(p) for _, p in q.finished]
+
+    st.fragment(show, run_every=1 if q.busy else None)()
+
+
+def _sweep_tab(cfg, err) -> None:
+    labels = list(R.SWEEP_PARAMS) + ["Custom path"]
+    c = st.columns(2)
+    lab = c[0].selectbox("Parameter", labels, key="sw_param")
+    if lab == "Custom path":
+        path, example = c[1].text_input("Dotted config path", "coupling.index", key="sw_path"), [1.0, 1.46]
+    else:
+        path, example = R.SWEEP_PARAMS[lab]
+    text = st.text_input("Values (comma separated)", ", ".join(str(v) for v in example), key=f"sw_vals_{path}")
+    events = st.number_input("Events per point", 10, 100000, 100, step=50, key="sw_events")
+    sm = st.session_state.setdefault("sweepmgr", SweepManager())
+    running = sm.status().state == "running"
+    c = st.columns(2)
+    if c[0].button("Start sweep", disabled=err is not None or running or bool(check_ready())):
+        try:
+            spec_path, n = R.write_sweep_files(cfg, path, R.parse_values(text), int(events))
+            sm.start(spec_path, n)
+            st.rerun()
+        except (ConfigError, ValueError, RuntimeError, OSError) as e:
+            st.error(f"Cannot start the sweep: {e}")
+    if c[1].button("Cancel sweep", disabled=not running):
+        sm.cancel()
+        st.rerun()
+
+    def show():
+        stt = sm.status()
+        if stt.state == "running":
+            st.progress(stt.fraction, text=f"Sweep point {stt.done}/{stt.total}")
+        elif stt.state in ("failed", "cancelled"):
+            (st.error if stt.state == "failed" else st.warning)(stt.message)
+        elif stt.state == "done":
+            import pandas as pd
+
+            df = pd.read_csv(stt.run_dir / "sweep.csv")
+            st.plotly_chart(R.sweep_figure(df), width="stretch")
+            st.dataframe(df[[c for c in df.columns if c.startswith("param:") or c.endswith("_total") or c == "pe_per_MeV"]], hide_index=True)
+            st.caption(str(stt.run_dir))
+        if stt.state != "running" and st.session_state.get("sw_was_running"):
+            st.session_state["sw_was_running"] = False
+            st.rerun()
+        st.session_state["sw_was_running"] = stt.state == "running"
+
+    st.fragment(show, run_every=1 if running else None)()
 
 
 def main() -> None:
@@ -225,7 +373,7 @@ def main() -> None:
             st.plotly_chart(_pick_figure(d), width="stretch", key="pick_chart", on_select="rerun",
                             selection_mode="points")
     with left:
-        tab_geo, tab_ev = st.tabs(["Geometry", "Events"])
+        tab_geo, tab_ev, tab_res, tab_cmp, tab_sw = st.tabs(["Geometry", "Events", "Results", "Compare A/B", "Sweep"])
         with tab_geo:
             if cfg is not None:
                 try:
@@ -237,6 +385,12 @@ def main() -> None:
                 st.info("Fix the settings to see the 3D view.")
         with tab_ev:
             _event_tab()
+        with tab_res:
+            _results_tab()
+        with tab_cmp:
+            _compare_tab(cfg, choice)
+        with tab_sw:
+            _sweep_tab(cfg, err)
 
 
 if __name__ == "__main__":

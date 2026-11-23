@@ -110,7 +110,7 @@ def test_app_edit_flow():
     assert not at.exception and not at.error
     at.number_input(key="s_slab_x").set_value(-3.0).run()   # invalid: error shown, no crash
     assert not at.exception and any("Invalid settings" in e.value for e in at.error)
-    assert at.button[0].disabled
+    assert [b for b in at.button if b.label == "Run simulation"][0].disabled
     at.number_input(key="s_slab_x").set_value(50.0).run()
     assert not at.error
     at.selectbox(key="s_coupling_medium").select("custom").run()

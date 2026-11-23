@@ -103,3 +103,92 @@ def check_ready() -> str | None:
     if not BIN.is_file():
         return f"{BIN} not found: build it with  cmake -S sim -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j"
     return None
+
+
+class RunQueue:
+    """Runs several configs one after another (used for A/B: run A, then B)."""
+
+    def __init__(self):
+        self.mgr = RunManager()
+        self.pending: list[tuple[str, Config]] = []
+        self.finished: list[tuple[str, Path]] = []
+        self.current: str | None = None
+        self.error: str = ""
+
+    def submit(self, jobs: list[tuple[str, Config]], out_root: Path | None = None) -> None:
+        self.pending, self.finished, self.error, self.out_root = list(jobs), [], "", out_root
+        self._next()
+
+    def _next(self) -> None:
+        if not self.pending:
+            self.current = None
+            return
+        label, cfg = self.pending.pop(0)
+        self.current = label
+        try:
+            self.mgr.start(cfg, name=label, out_root=self.out_root)
+        except (ConfigError, RuntimeError, OSError, ValueError) as e:
+            self.error, self.pending, self.current = f"{label}: {e}", [], None
+
+    def tick(self) -> RunStatus:
+        st = self.mgr.status()
+        if self.current and st.state == "done":
+            self.finished.append((self.current, st.run_dir))
+            self._next()
+        elif self.current and st.state in ("failed", "cancelled"):
+            self.error, self.pending, self.current = f"{self.current}: {st.message}", [], None
+        return st
+
+    @property
+    def busy(self) -> bool:
+        return self.current is not None
+
+    def cancel(self) -> None:
+        self.pending = []
+        self.mgr.cancel()
+        self.current = None
+
+
+class SweepManager:
+    """`python -m bl4s sweep <file>` in the background; progress = 'point k:' lines in the log."""
+
+    def __init__(self):
+        self.proc = None
+        self.total = 0
+        self.log: Path | None = None
+        self._cancelled = False
+
+    def start(self, spec_path: Path, total_points: int, log_dir: Path | None = None) -> None:
+        import sys
+
+        if self.proc is not None and self.proc.poll() is None:
+            raise RuntimeError("a sweep is already in progress")
+        if check_ready():
+            raise RuntimeError(check_ready())
+        spec_path = Path(spec_path)
+        self.log, self.total, self._cancelled = spec_path.with_suffix(".log"), total_points, False
+        f = open(self.log, "w")
+        self.proc = subprocess.Popen([sys.executable, "-m", "bl4s", "sweep", str(spec_path), "--no-plots"], cwd=REPO,
+                                     stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+        f.close()
+
+    def status(self) -> RunStatus:
+        if self.proc is None:
+            return RunStatus("idle")
+        text = self.log.read_text(errors="replace") if self.log and self.log.is_file() else ""
+        done = len(re.findall(r"^point \d+:", text, flags=re.M))
+        rc = self.proc.poll()
+        if rc is None:
+            return RunStatus("running", done, self.total)
+        if self._cancelled:
+            return RunStatus("cancelled", done, self.total, message="cancelled by user")
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        if rc != 0:
+            return RunStatus("failed", done, self.total, message="\n".join(lines[-8:]))
+        return RunStatus("done", self.total, self.total, run_dir=Path(lines[-1]))
+
+    def cancel(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            self._cancelled = True
+            os.killpg(self.proc.pid, signal.SIGTERM)
+            self.proc.wait(timeout=10)
