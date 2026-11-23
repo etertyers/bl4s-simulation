@@ -50,6 +50,9 @@ class Segmentation(_M):
 class Pad(_M):
     size: List[Pos] = Field(min_length=3, max_length=3)
     material: str = "silicone"
+    # false: one pad of `size` under all SiPMs. true: a separate pad under each SiPM, with the SiPM footprint and
+    # the thickness size[2] (size[0:2] is then unused), so no pad connects the segments.
+    per_sipm: bool = False
 
 
 SIPM_RESPONSE_KEYS = {"pde_scale", "fill_factor", "gain_spread", "dark_count_rate_MHz", "internal_crosstalk_prob",
@@ -318,10 +321,17 @@ class Config(_M):
         if ly - gaps_y <= 0:
             errs.append(f"segmentation: ny={s.ny} with barriers/gaps ({gaps_y} mm) leaves no room in slab.size[1]={ly}")
         px, py = self.pad.size[0], self.pad.size[1]
-        if "pad" not in self.meshes.replace and "slab" not in self.meshes.replace and (px > lx or py > ly):
+        if self.pad.per_sipm and "sipm" not in self.meshes.replace and "slab" not in self.meshes.replace:
+            hx, hy = self.sipm.size[0] / 2, self.sipm.size[1] / 2
+            for i, p in enumerate(self.sipm.positions):
+                if len(p) != 2:
+                    errs.append(f"sipm.positions[{i}]={p}: expected [x, y]")
+                elif abs(p[0]) + hx > lx / 2 + 1e-9 or abs(p[1]) + hy > ly / 2 + 1e-9:
+                    errs.append(f"sipm.positions[{i}]={p}: SiPM sticks out of the slab {self.slab.size[:2]}")
+        elif "pad" not in self.meshes.replace and "slab" not in self.meshes.replace and (px > lx or py > ly):
             errs.append(f"pad.size {self.pad.size[:2]} does not fit on slab.size {self.slab.size[:2]}")
         for i, p in enumerate(self.sipm.positions):
-            if "sipm" in self.meshes.replace or "pad" in self.meshes.replace:
+            if "sipm" in self.meshes.replace or "pad" in self.meshes.replace or self.pad.per_sipm:
                 break
             if len(p) != 2:
                 errs.append(f"sipm.positions[{i}]={p}: expected [x, y]")

@@ -1,0 +1,9 @@
+# Coupling media presets for the GUI (thin layer between the optical pad and each SiPM).
+# index: refractive index near 420 nm; thickness: typical layer in mm. All values are typical datasheet or
+# textbook numbers, NOT measured for the team's materials. CONFIRM against the actual products.
+none:         {label: "None (direct contact)", index: 1.46, thickness: 0.0, source: "no layer"}
+air:          {label: "Air gap",            index: 1.00, thickness: 0.1, source: "n(air) = 1.000; 0.1 mm gap is an assumption"}
+grease:       {label: "Optical grease",     index: 1.46, thickness: 0.1, source: "e.g. BC-630 silicone grease n = 1.465 (Saint-Gobain datasheet)"}
+silicone_pad: {label: "Silicone pad",       index: 1.41, thickness: 0.5, source: "typical PDMS pad n = 1.40-1.43; thickness assumed"}
+mineral_oil:  {label: "Mineral oil",        index: 1.47, thickness: 0.1, source: "typical light mineral oil n = 1.47; thickness assumed"}
+tape:         {label: "Optical tape",       index: 1.50, thickness: 0.1, source: "assumed acrylic adhesive n = 1.47-1.50; thickness assumed"}

@@ -8,6 +8,7 @@ Baseline geometry (from Onshape, `cad/Scintillator_Pad_SiPM.step`, metres in fil
 ## Stack
 - C++17 Geant4 11.x (multithreaded) built with CMake: physics, geometry, ROOT ntuple output via G4AnalysisManager.
 - Python 3.11: YAML config + validation (pydantic), sweep runner, analysis (uproot, numpy, pandas, matplotlib), tests (pytest).
+- GUI: Streamlit + Plotly (browser app, pure Python, reuses config/runner/analysis).
 - One conda-forge environment via micromamba (`environment.yml`). ROOT itself is not needed.
 
 ## Setup (sandbox Mac)
@@ -23,11 +24,13 @@ Env vars I supply: `NTFY_TOPIC`. At the start of each task check it is set and `
 - Run: `python -m bl4s run configs/<name>.yaml` (validates, writes macro, runs `build/bl4s_sim`, writes `out/<run_id>/`)
 - Sweep: `python -m bl4s sweep configs/sweeps/<name>.yaml`
 - Analyse: `python -m bl4s analyse out/<run_id>` (crosstalk table + plots in `out/<run_id>/plots/`)
+- GUI: `python -m bl4s gui` (opens the browser app; user presets saved in `configs/`)
 - Test: `pytest -q` (focused: `pytest -q tests/test_<area>.py`)
 
 ## Architecture
 - `sim/` C++ Geant4 app. `DetectorConstruction` builds boxes from a generated geometry macro/JSON; `materials/` and `surfaces/` read property tables; `PrimaryGenerator` samples primaries from `source.json` (beam, cosmic, Sr-90; GPS was dropped in cp4 because its user histograms were not reproducible in MT); `SteppingAction` records optical photons reaching a SiPM face (event, sipm id, time, wavelength, origin segment, origin process, whether the creating charged particle crossed a segment boundary).
 - `bl4s/` Python package: `config.py` (schema + validation), `runner.py`, `sipm.py` (PDE from CSV, dark counts, internal crosstalk, gain spread, threshold), `analysis.py`, `plots.py`, `cli.py`.
+- `bl4s/gui/` Streamlit app: config<->controls mapping, Plotly 3D geometry and event views, background run manager, results and A/B compare. No physics here, only calls into `config`, `runner`, `analysis`, `sweep`.
 - `data/materials/*.yaml`, `data/surfaces/*.yaml` (UNIFIED presets: ptfe, esr, al_foil, tyvek, paper, bare), `data/sipm/*.csv|yaml`, `configs/` example runs.
 - `cad/` Onshape STEP exports (reference only until the mesh-import checkpoint).
 
@@ -39,9 +42,9 @@ Env vars I supply: `NTFY_TOPIC`. At the start of each task check it is set and `
 - Keep physics constants in data files with a source comment, not in code.
 
 ## Scope
-v1: parametric geometry with optional segmentation and barriers; material library (polystyrene+PPO+POPOP default, PVT, resin); scintillation + Birks; bulk absorption and Rayleigh; generic thin coupling layer (index, thickness, absorption); UNIFIED surface presets; sources: configurable beam, cosmic muons (cos^2), Sr-90/Y-90; SiPM response from CSV; photoelectrons + threshold; crosstalk matrix; sweeps; static event pictures; STEP/STL mesh import (last).
+v1: parametric geometry with optional segmentation and barriers; material library (polystyrene+PPO+POPOP default, PVT, resin); scintillation + Birks; bulk absorption and Rayleigh; generic thin coupling layer (index, thickness, absorption); UNIFIED surface presets; sources: configurable beam, cosmic muons (cos^2), Sr-90/Y-90; SiPM response from CSV; photoelectrons + threshold; crosstalk matrix; sweeps; static event pictures; STEP/STL mesh import; interactive browser GUI (3D geometry, settings, runs, 3D events, results, A/B compare).
 
-Out of scope: interactive/Qt viewer, WLS sheets, light guides, ESP32 or front-end electronics model, casing geometry, LUT-Davis tables.
+Out of scope: Qt/desktop viewer, WLS sheets, light guides, ESP32 or front-end electronics model, casing geometry, LUT-Davis tables.
 
 ## Plan
 Work from PLAN.md, one checkpoint per task, in order. Append to its progress log when done.

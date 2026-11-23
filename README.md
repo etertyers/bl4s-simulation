@@ -99,3 +99,53 @@ STL parts (binary or ASCII) can replace or extend the parametric geometry: `mesh
 mesh parts. `configs/baseline_mesh.yaml` is the baseline tile from `cad/stl/baseline/*.stl`; it gives the same
 light yield and crosstalk as `configs/baseline.yaml` within statistics (test). How to export from Onshape:
 `docs/onshape_export.md`.
+
+## Interactive GUI (checkpoints 9-13)
+
+```
+micromamba activate bl4s-sim
+python -m bl4s gui            # opens http://localhost:8501 (--port N, --headless to not open a browser)
+```
+Needs the Geant4 build for simulations (`cmake --build build -j`); without it you can still edit and view the geometry,
+and the Run buttons stay disabled with the build command shown.
+
+**Settings (sidebar).** Everything physical is a control: scintillator size and material, segmentation (nx, ny),
+barrier thickness, air gap and wrapping preset, coupling medium (none, air, grease, silicone pad, mineral oil, tape,
+or a custom index; values in `data/coupling_media.yaml`, marked CONFIRM), SiPM model, source (beam, cosmic, Sr-90,
+particle, energy or momentum, hit position), events and seed. The 3D view and a validation message update on every change;
+**Run stays disabled while the settings are invalid**. For a beam, click on the tile picture to set the hit position.
+*Save as preset* writes the settings to `configs/<name>.yaml` (letters, digits, `-`, `_`; no silent overwrite).
+
+![Geometry](docs/plots/gui/cp13_app_geometry.png)
+
+**Run and events.** *Run simulation* starts `bl4s_sim` in the background (progress bar, *Cancel*); the run directory is the
+usual `out/<name>_<time>/`. The **Events** tab shows single events in 3D: charged tracks plus a capped sample of photon paths
+coloured by fate (detected at SiPM 1, SiPM 2, absorbed, escaped). Pick the event, toggle layers, set the photon cap.
+"Events with 3D tracks" and "Photon paths stored per event" in the sidebar decide what the simulation stores.
+
+![Events](docs/plots/gui/cp13_app_events.png)
+
+**Results.** The crosstalk matrix X(i->j) with direct / optical / particle / SiPM-internal / total and uncertainties, light
+yield (pe/MeV) and pulse-height spectra, computed by the same `analyse` as the command line. Analysis of an old run starts
+when you press *Load results* (a 10,000-event run takes minutes).
+
+![Results](docs/plots/gui/cp13_app_results.png)
+
+**Compare A/B.** Pick two finished runs, or two saved configs (*Run A then B*). The difference is A - B per component with
+the errors added in quadrature, plus the light-yield difference.
+
+![Compare](docs/plots/gui/cp13_app_compare.png)
+
+**Sweep.** Choose one parameter (or a dotted config path), give comma-separated values and events per point, *Start sweep*.
+It runs `python -m bl4s sweep` on the current settings and plots the crosstalk components against the parameter.
+(A coupling-index sweep needs a non-zero coupling thickness, otherwise the index has no effect; the page warns.)
+
+![Sweep](docs/plots/gui/cp13_app_sweep.png)
+
+**PNG export.** Every figure has *Prepare PNG (high resolution)* then *Download PNG* (2x, 3200 x 2000 px).
+
+**Errors.** Invalid settings, a missing material or SiPM file, a failed or cancelled run (the end of `sim.log` is shown) and a
+missing Geant4 build are shown as messages, not tracebacks. Screenshots above are made by `python scripts/gui_screenshots.py`
+(headless Chromium via playwright; `python -m playwright install chromium` once).
+
+New config option used by the GUI tests: `pad.per_sipm: true` gives each SiPM its own pad (no shared pad between segments).

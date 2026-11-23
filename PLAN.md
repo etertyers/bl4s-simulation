@@ -69,6 +69,51 @@ Acceptance:
 - Docs: how to export from Onshape (one STL/STEP per part, mm).
 Depends on: 7.
 
+## 9. GUI shell and 3D geometry view
+Goal: `python -m bl4s gui` opens a browser app that draws the tile from a validated config.
+Acceptance:
+- `bl4s gui` CLI command launches Streamlit (`bl4s/gui/app.py`); `streamlit` and `plotly` added to `environment.yml`.
+- Plotly 3D view renders slab, segments, barriers, pad, coupling layer and SiPMs from any config in `configs/` (parametric; mesh parts shown by bounding box); rotate/zoom, colour by material, transparency toggle, hover labels.
+- Invalid config shows the validation message instead of a figure.
+- Tests (headless, no browser): figure builder returns the expected traces/extents for baseline and seg2x1 (box count, bounds match config); `streamlit.testing` AppTest loads the app without exceptions.
+Depends on: 8.
+
+## 10. Settings panel and presets
+Goal: edit every physical parameter in the GUI, 3D view updates live.
+Acceptance:
+- Controls generated from the pydantic schema: material dropdown (library), wrapping/barrier preset, coupling medium (air, grease, silicone pad, mineral oil, tape, custom index), segmentation, SiPM model, source (beam/cosmic/Sr-90, particle, energy, hit position), events, seed.
+- Hit position can be picked by clicking on the tile in a top-down view.
+- Validation errors are shown live next to the controls; Run stays disabled while invalid.
+- Save/load named presets as YAML in `configs/`.
+- Tests: config -> controls state -> config round-trips unchanged for all example configs; invalid input yields an error and no figure crash; preset save/load is lossless and refuses unsafe names.
+Depends on: 9.
+
+## 11. Run and 3D event display
+Goal: run a small simulation from the GUI and look at single events in 3D.
+Acceptance:
+- Run button launches `bl4s run` in a background process with progress bar and cancel; UI stays responsive; run dir is the normal `out/<run_id>/`.
+- Event picker, 3D display of charged tracks plus a capped sample of photon paths coloured by fate (SiPM 1, SiPM 2, absorbed, escaped), layer toggles.
+- Tests: run manager launches, reports progress, and cancels a 100-event run; track loader returns fate-labelled paths for a finished run; photon cap is respected.
+Depends on: 10.
+
+## 12. Results and A/B compare
+Goal: read results in the app and compare designs.
+Acceptance:
+- Crosstalk matrix with optical/particle/SiPM-internal/total breakdown and uncertainties, light yield, pulse-height spectra, reusing `analysis.py`.
+- Compare two saved configs or two runs side by side (difference with propagated errors).
+- Launch a one-parameter sweep from the GUI (reusing `sweep.py`) and plot it.
+- Tests: results loader matches `analyse` CSV numbers for a 100-event run; compare difference and error propagation checked on known values; GUI sweep builds the same sweep spec as the CLI.
+Depends on: 11.
+
+## 13. Polish and docs
+Goal: usable and robust for the team.
+Acceptance:
+- Export the 3D view and plots as high-resolution PNGs.
+- README user guide with screenshots (`docs/plots/gui/`).
+- Headless tests for GUI logic: config <-> controls round-trip, run launching, result loading.
+- Graceful errors, no tracebacks in the UI: failed run, missing data file, no Geant4 build (message says how to build).
+Depends on: 12.
+
 ## Progress log
 <!-- Append 2-3 lines per checkpoint: date, checkpoint, what was done, PR link, open issues. -->
 - 2026-11-13, Checkpoint 1 (Environment and skeleton): env, Geant4 app (100 x 1 GeV mu-, 50x50x10 mm polystyrene, MT, ROOT edep ntuple), `bl4s` CLI stub, tests. 100 events: mean 1.92 MeV, MPV 1.62 MeV. PR: see GitHub (branch `cp1-environment-skeleton`). Open: conda env needed `expat`/`zlib` dev packages plus explicit CMake paths on macOS; ntfy skipped (NTFY_TOPIC unset).
@@ -79,3 +124,9 @@ Depends on: 7.
 - 2026-11-16, Checkpoint 6 (Sweep runner): `bl4s/sweep.py` + `sweep` CLI (grid/zip over dotted paths, every point validated first, per-point run dir with config/geometry/source/provenance, `sweep.csv`, crosstalk-vs-parameter plot), example sweeps barrier_preset / coupling_index / hit_position (100 events per point, 25-40 s each sweep), SiPM response now sorts photons so reruns are bit-identical regardless of thread order. Baseline 10,000 events: 531 s wall (8.8 min, 8 threads, 19 events/s, 48M photon rows, 1.2 GB) vs the 5 min target; disabling ROOT compression changed nothing, the time is photon tracking in the bare slab. Open: speed-up options are fewer stored photon columns or a C++-side PDE pre-filter (would fix the SiPM model at run time).
 - 2026-11-16, Checkpoint 7 (Event pictures): `pictures.events`/`photon_sample` config -> `pictures.json` -> `TrackingAction` writes a `tracks` ntuple (vector columns, fates, suspended tracks stitched), `bl4s/pictures.py` + `pictures` CLI render 3D PNGs; `docs/plots/cp7_event_centred.png`, `cp7_event_edge.png`. 80 tests pass. Open: pictures are static matplotlib 3D (no occlusion), photon sample is the first N created, not a random sample.
 - 2026-11-16, Checkpoint 8 (Mesh import from Onshape): in-repo STL reader (`sim/src/StlReader.cc`, binary + ASCII, G4TessellatedSolid, loud failures on missing/empty/open/inverted meshes) instead of a CADMesh dependency; `meshes.parts`/`meshes.replace` config, `bl4s/mesh.py` (STL read/write, bounding boxes), `configs/baseline_mesh.yaml` with `cad/stl/baseline/*.stl`, `docs/onshape_export.md`. Mesh baseline matches the parametric one within errors (60-event test). 80 tests pass; all checkpoints done. Open: STEP is not converted in the env (export STL from Onshape); tessellated-solid navigation is slower than boxes for fine meshes.
+- 2026-11-23, Checkpoint 9 (GUI shell and 3D geometry view): `python -m bl4s gui` launches Streamlit (`bl4s/gui/launch.py`, `app.py`); `geometry_view.py` builds Plotly Mesh3d boxes from `build_geometry` (colour by material or kind, transparency, labels, part filter, hover info); validation errors shown instead of the figure; streamlit, plotly, python-kaleido added to `environment.yml`. 87 tests pass (7 new, incl. `AppTest` load). Plots: `docs/plots/gui/cp9_geometry_*.png` (kaleido renders of the figure, not browser screenshots). Open: mesh parts drawn as bounding boxes; running tests regenerates the cp4/cp5 PNGs (left uncommitted).
+- 2026-11-23, Checkpoint 10 (Settings panel and presets): `bl4s/gui/settings.py` (control state <-> config dict, preserves fields without controls; options read from `data/`), `data/coupling_media.yaml` (air, grease, silicone pad, mineral oil, tape, custom; values CONFIRM), sidebar controls, live validation with the 3D view updating, click-to-pick hit position (Plotly selection), preset save/load in `configs/` (name whitelist, no silent overwrite). 111 tests pass (24 new). Open: the Run button is present but disabled until cp11; no real-browser screenshots because the connected Chrome (`a6311811...`) is not the Browser 1 device ID in CLAUDE.md, so plots are kaleido renders; picking via real click not exercised (AppTest sets the selection state).
+- 2026-11-23, Checkpoint 11 (Run and 3D event display): `bl4s/gui/runmanager.py` (background `bl4s_sim` process, progress from `/run/printProgress` lines in sim.log, cancel kills the process group, one run at a time), `runner.prepare()` split out of `run()`, `bl4s/gui/events3d.py` (Plotly charged tracks + capped photon paths by fate: SiPM 1, SiPM 2, absorbed, escaped, other; layer toggles, event picker), Run/Cancel buttons + progress fragment + Events tab in the app. 121 tests pass (10 new, real 100-event runs). Open: `run.printProgress` now written into every macro (progress is approximate: last started event id); photon sample is the first N created; no real-browser check of the progress bar (AppTest cannot tick the fragment timer).
+- 2026-11-23, Checkpoint 12 (Results and A/B compare): `bl4s/gui/results.py` (matrix/breakdown/pulse-height figures from `analyse`, A - B difference with quadrature errors, light-yield difference, one-parameter sweep spec written and validated by the CLI loader, sweep plot), `RunQueue` (run A then B), `SweepManager`, Results / Compare A/B / Sweep tabs; analysis starts on request (the 10k-event run made the app hang). New config option `pad.per_sipm` (one separate pad per SiPM, no shared pad; `tests/test_pad_per_sipm.py`). 138 tests pass. Open: the requested physics test (`tests/test_physics_barrier.py`: absorber optical leakage == 0 and PTFE - absorber > 3 sigma) was NOT added because the simulation contradicts it: with separate pads, 300 events, X_optical(0->1) = 0.029 (bare slab, PTFE barrier), 0.040 (bare, absorber), 0.053 (absorber slab, PTFE), 0.065 (absorber slab, absorber barrier). Absorber is not zero and not below PTFE; needs a decision or a look at how light gets from segment 0 to SiPM 1 here (the old cp3 zero-leakage test uses a 3-segment tile with both SiPMs over the centre segment).
+- 2026-11-23, Checkpoint 13 (Polish and docs): `bl4s/gui/export.py` (2x PNG export button on every figure via kaleido), `safe_main` (unexpected errors shown as a message), missing-build / missing-data-file / failed-run messages, README GUI guide with headless-Chromium screenshots (`scripts/gui_screenshots.py`, playwright-python added to `environment.yml`, `docs/plots/gui/cp13_app_*.png`), sweep tab warns when the coupling index cannot matter. 147 tests pass (9 new). Open: the checkpoint 12 barrier physics test (absorber optical leakage == 0, PTFE > absorber) is still missing because the simulation gives 0.04-0.065 for absorbers; the global `~/.claude/CLAUDE.md` Browser 1 line was not touched (the repo CLAUDE.md has no such line).
+
