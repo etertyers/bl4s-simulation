@@ -183,7 +183,7 @@ def _compare_tab(cfg, choice) -> None:
             st.error(str(e))
         else:
             st.plotly_chart(R.compare_figure(cmp, "A", "B"), width="stretch")
-            st.caption(f"Light yield A {ly['a']:.0f}, B {ly['b']:.0f} pe/MeV; B - A = {ly['diff']:.0f} ± {ly['diff_error']:.0f}")
+            st.caption(f"Light yield A {ly['a']:.0f}, B {ly['b']:.0f} pe/MeV; A - B = {ly['diff']:.0f} ± {ly['diff_error']:.0f}")
             st.dataframe(cmp.round(4), hide_index=True)
     st.subheader("Run two saved configs and compare")
     files = S.list_presets()

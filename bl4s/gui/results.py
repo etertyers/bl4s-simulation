@@ -107,19 +107,19 @@ def summary_numbers(res: dict) -> dict:
 # ---- A/B ---------------------------------------------------------------------------------------------------------
 
 def compare_matrices(a: pd.DataFrame, b: pd.DataFrame) -> pd.DataFrame:
-    """B - A per (from, to, component) with errors added in quadrature (independent runs)."""
+    """A - B per (from, to, component) with errors added in quadrature (independent runs)."""
     keys = ["from_sipm", "to_sipm", "component"]
     m = a.merge(b, on=keys, suffixes=("_a", "_b"))
     if len(m) == 0:
         raise ConfigError("the two runs have no common SiPM pairs to compare")
-    m["diff"] = m["value_b"] - m["value_a"]
+    m["diff"] = m["value_a"] - m["value_b"]
     m["diff_error"] = np.sqrt(m["error_a"] ** 2 + m["error_b"] ** 2)
     m["sigma"] = np.where(m["diff_error"] > 0, m["diff"] / m["diff_error"].where(m["diff_error"] > 0, np.nan), np.nan)
     return m[keys + ["value_a", "error_a", "value_b", "error_b", "diff", "diff_error", "sigma"]]
 
 
 def compare_light_yield(sa: dict, sb: dict) -> dict:
-    d = sb["pe_per_MeV"] - sa["pe_per_MeV"]
+    d = sa["pe_per_MeV"] - sb["pe_per_MeV"]
     e = math.hypot(sa["pe_per_MeV_error"], sb["pe_per_MeV_error"])
     return {"a": sa["pe_per_MeV"], "b": sb["pe_per_MeV"], "diff": d, "diff_error": e}
 

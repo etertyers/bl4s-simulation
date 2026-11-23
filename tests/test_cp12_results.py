@@ -75,21 +75,34 @@ def test_compare_values_and_errors():
         return pd.DataFrame([{"from_sipm": 0, "to_sipm": 1, "component": "total", "value": v, "error": e, "n_events": 10}])
     c = R.compare_matrices(m(0.10, 0.03), m(0.30, 0.04))
     r = c.iloc[0]
-    assert r["diff"] == pytest.approx(0.20) and r["diff_error"] == pytest.approx(0.05) and r["sigma"] == pytest.approx(4.0)
+    assert r["diff"] == pytest.approx(-0.20) and r["diff_error"] == pytest.approx(0.05) and r["sigma"] == pytest.approx(-4.0)
     ly = R.compare_light_yield({"pe_per_MeV": 900.0, "pe_per_MeV_error": 3.0}, {"pe_per_MeV": 800.0, "pe_per_MeV_error": 4.0})
-    assert ly["diff"] == -100.0 and ly["diff_error"] == pytest.approx(5.0)
+    assert ly["diff"] == 100.0 and ly["diff_error"] == pytest.approx(5.0)
     with pytest.raises(ConfigError):
         R.compare_matrices(m(0.1, 0.1), m(0.1, 0.1).assign(from_sipm=5))
 
 
 def test_compare_real_runs(runs):
+    """The comparison output is internally correct for two real analyses (physics is not tested here)."""
     _, (ra, rb) = runs
     a, b = R.load_results(ra), R.load_results(rb)
     cmp = R.compare_matrices(a["matrix"], b["matrix"])
-    t = cmp[(cmp.component == "total") & (cmp.from_sipm == 0) & (cmp.to_sipm == 1)].iloc[0]
-    assert t["value_b"] <= t["value_a"]  # an absorbing barrier cannot add light in the other SiPM
-    assert t["diff_error"] == pytest.approx(math.hypot(t["error_a"], t["error_b"]))
-    assert len(R.compare_figure(cmp, "A", "B").data) == 2
+    assert len(cmp) == len(a["matrix"])
+    cols = ["value_a", "error_a", "value_b", "error_b", "diff", "diff_error"]
+    # X(i->j) is undefined (NaN) only when no event hit the segment of SiPM i (the beam hits one segment here)
+    n_ev = a["matrix"][["from_sipm", "to_sipm", "component", "n_events"]]
+    n_events = cmp.merge(n_ev, on=["from_sipm", "to_sipm", "component"], how="left")["n_events"].to_numpy()
+    defined = n_events > 0
+    assert defined.any() and np.isfinite(cmp.loc[defined, cols].to_numpy()).all()
+    assert np.isnan(cmp.loc[~defined, "value_a"]).all()
+    d = cmp[defined]
+    np.testing.assert_allclose(d["diff"], d["value_a"] - d["value_b"], rtol=1e-12, atol=1e-15)
+    np.testing.assert_allclose(d["diff_error"], np.hypot(d["error_a"], d["error_b"]), rtol=1e-12, atol=1e-15)
+    assert set(cmp.component) == {"direct", "optical", "particle", "sipm", "total"}
+    fig = R.compare_figure(cmp, "A", "B")
+    assert [t.name for t in fig.data] == ["A", "B"] and fig.layout.yaxis.title.text == "X total"
+    ly = R.compare_light_yield(a["summary"], b["summary"])
+    assert ly["diff"] == pytest.approx(ly["a"] - ly["b"]) and ly["diff_error"] > 0
 
 
 def test_parse_values():

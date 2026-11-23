@@ -19,4 +19,5 @@ dependencies:
   - streamlit
   - plotly
   - python-kaleido
+  - playwright
   - pytest

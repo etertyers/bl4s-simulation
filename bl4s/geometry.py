@@ -97,9 +97,12 @@ def build_geometry(cfg: Config) -> dict:
             vols.append(_box(f"Barrier_y{j}", "barrier", seg.barrier_material,
                              (-sx / 2, yb, -sz), (sx / 2, yb + seg.barrier_thickness, 0.0)))
     px, py, pz = cfg.pad.size
-    if "pad" not in replace:
-        vols.append(_box("Pad", "pad", cfg.pad.material, (-px / 2, -py / 2, 0.0), (px / 2, py / 2, pz)))
     hx, hy, hz = (v / 2 for v in cfg.sipm.size)
+    if "pad" not in replace and cfg.pad.per_sipm:
+        for k, (x, y) in enumerate(cfg.sipm.positions):
+            vols.append(_box(f"Pad_{k}", "pad", cfg.pad.material, (x - hx, y - hy, 0.0), (x + hx, y + hy, pz)))
+    elif "pad" not in replace:
+        vols.append(_box("Pad", "pad", cfg.pad.material, (-px / 2, -py / 2, 0.0), (px / 2, py / 2, pz)))
     ct = cfg.coupling.thickness
     for k, (x, y) in enumerate(cfg.sipm.positions):
         z0 = pz
