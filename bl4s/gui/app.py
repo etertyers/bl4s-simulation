@@ -6,11 +6,13 @@ from pathlib import Path
 import plotly.graph_objects as go
 import streamlit as st
 import yaml
+from streamlit.runtime.scriptrunner import RerunException, StopException
 
 from bl4s.config import ConfigError, load_config
 from bl4s.gui import settings as S
 from bl4s.gui.events3d import LAYERS, event_figure, stored_events
 from bl4s.gui import results as R
+from bl4s.gui.export import figure_png
 from bl4s.gui.runmanager import RunManager, RunQueue, SweepManager, check_ready
 from bl4s.gui.geometry_view import KIND_LABELS, geometry_figure
 
@@ -106,10 +108,23 @@ def _event_tab() -> None:
     cap = c[1].slider("Max photon paths", 0, 2000, 300, 50, key="ev_cap")
     layers = c[2].multiselect("Layers", LAYERS, default=LAYERS, key="ev_layers")
     try:
-        st.plotly_chart(event_figure(run_dir, ev, layers=set(layers), max_photons=cap), width="stretch")
+        _show_fig(event_figure(run_dir, ev, layers=set(layers), max_photons=cap), f"event_{ev}", "ev")
     except (ConfigError, OSError, ValueError) as e:
         st.error(str(e))
     st.caption(f"Run: {Path(run_dir).name}")
+
+
+def _show_fig(fig, name: str, key: str) -> None:
+    """Plotly chart plus a button that renders it as a 2x PNG (rendering takes a second, so it is on request)."""
+    st.plotly_chart(fig, width="stretch")
+    if st.button("Prepare PNG (high resolution)", key=f"png_btn_{key}"):
+        try:
+            st.session_state[f"png_{key}"] = figure_png(fig)
+        except RuntimeError as e:
+            st.error(str(e))
+    if f"png_{key}" in st.session_state:
+        st.download_button("Download PNG", st.session_state[f"png_{key}"], file_name=f"{name}.png", mime="image/png",
+                           key=f"png_dl_{key}")
 
 
 def _run_label(p) -> str:
@@ -132,11 +147,11 @@ def _show_results(run_dir) -> dict | None:
     c[0].metric("Light yield (pe/MeV)", f"{n['pe_per_MeV']:.0f} ± {n['pe_per_MeV_error']:.0f}")
     c[1].metric("Events", n["events"])
     c[2].metric("Trigger fraction", ", ".join(f"{t:.2f}" for t in n["trigger_fraction"]))
-    st.plotly_chart(R.matrix_figure(res["matrix"]), width="stretch")
+    _show_fig(R.matrix_figure(res["matrix"]), "crosstalk_matrix", "mx")
     st.dataframe(R.matrix_table(res["matrix"]), hide_index=True)
     if len(res["matrix"]["from_sipm"].unique()) > 1:
         st.plotly_chart(R.breakdown_figure(res["matrix"]), width="stretch")
-    st.plotly_chart(R.pulse_height_figure(res), width="stretch")
+    _show_fig(R.pulse_height_figure(res), "pulse_height", "ph")
     return res
 
 
@@ -222,6 +237,9 @@ def _sweep_tab(cfg, err) -> None:
         path, example = c[1].text_input("Dotted config path", "coupling.index", key="sw_path"), [1.0, 1.46]
     else:
         path, example = R.SWEEP_PARAMS[lab]
+    if path.startswith("coupling.index") and cfg is not None and cfg.coupling.thickness == 0:
+        st.warning("The coupling layer is 0 mm thick (none), so its index has no effect. Choose a coupling medium in the "
+                   "sidebar first, or sweep 'Coupling thickness' together with it.")
     text = st.text_input("Values (comma separated)", ", ".join(str(v) for v in example), key=f"sw_vals_{path}")
     events = st.number_input("Events per point", 10, 100000, 100, step=50, key="sw_events")
     sm = st.session_state.setdefault("sweepmgr", SweepManager())
@@ -248,7 +266,7 @@ def _sweep_tab(cfg, err) -> None:
             import pandas as pd
 
             df = pd.read_csv(stt.run_dir / "sweep.csv")
-            st.plotly_chart(R.sweep_figure(df), width="stretch")
+            _show_fig(R.sweep_figure(df), "sweep", "sw")
             st.dataframe(df[[c for c in df.columns if c.startswith("param:") or c.endswith("_total") or c == "pe_per_MeV"]], hide_index=True)
             st.caption(str(stt.run_dir))
         if stt.state != "running" and st.session_state.get("sw_was_running"):
@@ -378,7 +396,7 @@ def main() -> None:
             if cfg is not None:
                 try:
                     fig = geometry_figure(cfg, opacity=0.35 if transparent else 1.0, colour_by=colour_by, labels=labels, show=set(shown))
-                    st.plotly_chart(fig, width="stretch")
+                    _show_fig(fig, f"geometry_{choice.stem}", "geo")
                 except (ConfigError, ValueError, OSError) as e:
                     st.error(f"Cannot build geometry: {e}")
             else:
@@ -393,5 +411,16 @@ def main() -> None:
             _sweep_tab(cfg, err)
 
 
+def safe_main() -> None:
+    """Run the app; any unexpected error becomes a message instead of a traceback in the page."""
+    try:
+        main()
+    except (RerunException, StopException):
+        raise  # Streamlit's own control flow
+    except Exception as e:
+        st.error(f"Unexpected error: {type(e).__name__}: {e}")
+        st.caption("The settings and runs on disk are untouched. Reload the page; if it keeps happening, report the message above.")
+
+
 if __name__ == "__main__":
-    main()
+    safe_main()
