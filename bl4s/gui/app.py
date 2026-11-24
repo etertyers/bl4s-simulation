@@ -180,6 +180,22 @@ def _results_tab() -> None:
         st.rerun()
 
 
+def _designs_tab() -> None:
+    from bl4s.gui import designs as DS
+
+    study = DS.load_study()
+    if study is None:
+        st.info("The design study has not been run. In a terminal: `python -m bl4s design-study` (about 25 minutes).")
+        return
+    ranking, runs, images = study
+    st.caption("Designs A-E, 1 GeV muon beam on a grid of hit positions and cosmic muons. Crosstalk = pe in the other "
+               "SiPM per pe in the hit side's SiPM (mean over the grid, ± statistical error). Ranked by total crosstalk. "
+               "Written up in docs/design_study.md.")
+    st.dataframe(DS.display_table(ranking, DS.design_titles()), hide_index=True, use_container_width=True)
+    for path, caption in images:
+        st.image(str(path), caption=caption)
+
+
 def _compare_tab(cfg, choice) -> None:
     runs = R.list_runs()
     st.subheader("Compare two runs")
@@ -414,7 +430,8 @@ def main() -> None:
             st.plotly_chart(_pick_figure(d), width="stretch", key="pick_chart", on_select="rerun",
                             selection_mode="points")
     with left:
-        tab_geo, tab_ev, tab_res, tab_cmp, tab_sw = st.tabs(["Geometry", "Events", "Results", "Compare A/B", "Sweep"])
+        tab_geo, tab_ev, tab_res, tab_cmp, tab_sw, tab_des = st.tabs(
+            ["Geometry", "Events", "Results", "Compare A/B", "Sweep", "Designs"])
         with tab_geo:
             if cfg is not None:
                 try:
@@ -432,6 +449,8 @@ def main() -> None:
             _compare_tab(cfg, choice)
         with tab_sw:
             _sweep_tab(cfg, err)
+        with tab_des:
+            _designs_tab()
 
 
 def safe_main() -> None:

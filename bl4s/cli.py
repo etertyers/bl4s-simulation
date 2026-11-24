@@ -32,6 +32,10 @@ def build_parser() -> argparse.ArgumentParser:
     est.add_argument("target", help="config file")
     est.add_argument("-o", "--output", help="STEP file to write (default cad/<config name>.step)")
     est.add_argument("--force", action="store_true", help="overwrite an existing output file")
+    ds = sub.add_parser("design-study", help="Run designs A-E (beam grid + cosmic muons) and write the ranking and plots")
+    ds.add_argument("--beam-events", type=int, default=150, help="events per grid position (default 150)")
+    ds.add_argument("--cosmic-events", type=int, default=3000, help="cosmic events per design (default 3000)")
+    ds.add_argument("--analyse-only", action="store_true", help="rebuild ranking and plots from docs/plots/designs/runs.csv")
     g = sub.add_parser("gui", help="Open the interactive browser app")
     g.add_argument("--port", type=int, default=8501)
     g.add_argument("--headless", action="store_true", help="do not open a browser window")
@@ -82,6 +86,16 @@ def main(argv=None) -> int:
                 print(f"{out}: roles {rep['parts']}, frame shift {rep['shift_mm']} mm")
             else:
                 print(st.export_step(load_config(src), out))
+            return 0
+        if args.command == "design-study":
+            import pandas as pd
+
+            from bl4s import design_study as D
+
+            runs = pd.read_csv(D.OUT_DIR / "runs.csv") if args.analyse_only else D.run_study(args.beam_events, args.cosmic_events)
+            rk = D.save_ranking(runs)
+            D.make_plots(runs, rk)
+            print(rk[["rank", "design", "X_optical", "X_particle", "X_sipm", "X_total", "pe_per_MeV", "uniformity"]].round(3).to_string(index=False))
             return 0
         if args.command == "pictures":
             from pathlib import Path
