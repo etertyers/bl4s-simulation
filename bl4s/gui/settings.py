@@ -50,6 +50,14 @@ def _medium_of(coupling: dict) -> str:
     return "custom"
 
 
+def _spacing_of(sipm: dict):
+    """Centre-to-centre x distance of two SiPMs on one row (None for any other layout: no control then)."""
+    p = sipm["positions"]
+    if len(p) == 2 and abs(p[0][1] - p[1][1]) < 1e-9 and abs(p[0][0] + p[1][0]) < 1e-9:
+        return round(p[1][0] - p[0][0], 6)
+    return None
+
+
 def state_from_config(cfg: Config) -> dict:
     d = cfg.model_dump(mode="json")
     src = d["source"]
@@ -65,6 +73,8 @@ def state_from_config(cfg: Config) -> dict:
         "source_type": src["type"], "particle": src["particle"],
         "events": d["run"]["events"], "pic_events": len(d["pictures"]["events"]), "photon_sample": d["pictures"]["photon_sample"], "seed": d["run"]["seed"], "threads": d["run"]["threads"],
     }
+    st["sipm_spacing"] = _spacing_of(d["sipm"])
+    st["divider_type"] = d["dividers"][0]["type"] if d.get("dividers") else None
     if src["type"] == "beam":
         st["energy_kind"] = "momentum" if src["momentum_MeV"] is not None else "kinetic"
         st["energy_MeV"] = src["momentum_MeV"] if src["momentum_MeV"] is not None else src["energy_MeV"]
@@ -96,6 +106,17 @@ def build_config_dict(state: dict, base: dict) -> dict:
         m = coupling_media()[state["coupling_medium"]]
         d["coupling"].update(index=m["index"], thickness=m["thickness"])
     d["sipm"]["model"] = state["sipm_model"]
+    sp = state.get("sipm_spacing")
+    if sp is not None and _spacing_of(d["sipm"]) is not None and abs(sp - _spacing_of(d["sipm"])) > 1e-9:
+        d["sipm"]["positions"] = [[-sp / 2, d["sipm"]["positions"][0][1]], [sp / 2, d["sipm"]["positions"][1][1]]]
+        if d["sipm"].get("spacing") is not None:
+            d["sipm"]["spacing"] = sp
+    dt = state.get("divider_type")
+    if dt is not None and d.get("dividers") and dt != d["dividers"][0]["type"]:
+        d["dividers"][0]["type"] = dt
+        d["dividers"][0].pop("surface", None)
+        if dt == "air":
+            d["dividers"][0].pop("thickness", None)
     run = d["run"]
     run.update(events=state["events"], seed=state["seed"], threads=state["threads"])
     pics = d["pictures"]
@@ -169,6 +190,18 @@ def save_preset(name: str, cfg: Config, directory: Path = CONFIG_DIR, overwrite:
 
 def list_presets(directory: Path = CONFIG_DIR) -> list[Path]:
     return sorted(Path(directory).glob("*.yaml"))
+
+
+DESIGN_DIR = CONFIG_DIR / "designs"
+
+
+def list_designs(directory: Path = DESIGN_DIR) -> dict:
+    """Preset designs A-E: {label: path}, e.g. 'A: shared pad' -> configs/designs/design_a_shared_pad.yaml."""
+    out = {}
+    for p in sorted(Path(directory).glob("design_*.yaml")):
+        letter, *rest = p.stem.removeprefix("design_").split("_")
+        out[f"{letter.upper()}: {' '.join(rest)}"] = p
+    return out
 
 
 def load_preset(path: Path):

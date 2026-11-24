@@ -55,6 +55,45 @@ class Pad(_M):
     per_sipm: bool = False
 
 
+class PadItem(_M):
+    """One coupling pad. Centre either given as `position` [x, y] or taken from SiPM number `at_sipm` (then it
+    follows `sipm.positions`, so changing the SiPM spacing moves it). z runs from 0 (slab top) to size[2]."""
+    size: List[Pos] = Field(min_length=3, max_length=3)
+    position: List[float] | None = None
+    at_sipm: int | None = Field(None, ge=0)
+    material: str = "silicone"
+
+    @model_validator(mode="after")
+    def _where(self):
+        if (self.position is None) == (self.at_sipm is None):
+            raise ValueError("pads: give exactly one of position [x, y] or at_sipm")
+        if self.position is not None and len(self.position) != 2:
+            raise ValueError(f"pads: position {self.position} must be [x, y]")
+        return self
+
+
+DIVIDER_TYPES = ("air", "reflective", "opaque")
+DIVIDER_DEFAULT_SURFACE = {"reflective": "ptfe", "opaque": "absorber"}
+
+
+class Divider(_M):
+    """Separation between two pads (indices into `pads`). The pads must be side by side with a gap.
+    air: nothing in the gap. reflective / opaque: a wall filling the gap (or `thickness` of it, centred), as tall as
+    the pad + SiPM stack; photons reaching a reflective wall are reflected with the surface reflectivity, at an
+    opaque wall they are absorbed. `surface` is a preset in data/surfaces/ (default ptfe / absorber)."""
+    between: List[int] = Field(min_length=2, max_length=2)
+    type: Literal["air", "reflective", "opaque"] = "air"
+    thickness: Pos | None = None
+    # How far the wall reaches along its length: "pads" = the extent of the two pads, "slab" = across the whole slab.
+    # A wall only as long as the pads lets light fly round its end (slab top -> air -> SiPM side).
+    span: Literal["pads", "slab"] = "pads"
+    material: str = "ptfe"
+    surface: str | None = None
+
+    def surface_name(self) -> str | None:
+        return None if self.type == "air" else (self.surface or DIVIDER_DEFAULT_SURFACE[self.type])
+
+
 SIPM_RESPONSE_KEYS = {"pde_scale", "fill_factor", "gain_spread", "dark_count_rate_MHz", "internal_crosstalk_prob",
                       "afterpulse_prob", "afterpulse_tau_ns", "integration_window_ns", "threshold_pe"}
 
@@ -66,9 +105,39 @@ def sipm_model_path(name: str) -> Path:
 class SiPM(_M):
     size: List[Pos] = Field(min_length=3, max_length=3)
     positions: List[List[float]] = Field(min_length=1)  # [x, y] of SiPM centre in the pad frame
+    # Optional: centre-to-centre distance along x. If `positions` is missing it is made from `count` SiPMs
+    # centred on x = 0 with this spacing; if both are given they must agree.
+    spacing: Pos | None = None
+    count: int = Field(2, ge=1)
     material: str = "silicon"
     model: str = "onsemi_6mm"  # response model in data/sipm/<model>.yaml (used by the analysis, not by Geant4)
     overrides: dict = Field(default_factory=dict)  # response parameters to override, e.g. {internal_crosstalk_prob: 0}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _spacing(cls, d):
+        if isinstance(d, dict) and d.get("spacing") is not None:
+            n = d.get("count", 2)
+            if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+                return d
+            try:
+                s = float(d["spacing"])
+            except (TypeError, ValueError):
+                return d
+            if s <= 0:
+                return d  # the field validator reports it
+            made = [[(k - (n - 1) / 2) * s, 0.0] for k in range(n)]
+            if d.get("positions") is None:
+                d = {**d, "positions": made}
+            else:
+                pos = d["positions"]
+                ok = (isinstance(pos, list) and len(pos) == n and
+                      all(isinstance(a, (list, tuple)) and len(a) == 2 and abs(a[0] - b[0]) < 1e-9 and abs(a[1] - b[1]) < 1e-9
+                          for a, b in zip(pos, made)))
+                if not ok:
+                    raise ValueError(f"sipm: spacing={s} (count={n}) gives positions {made}, which differ from "
+                                     f"positions={pos}; give one of them")
+        return d
 
     @model_validator(mode="after")
     def _check_model(self):
@@ -284,10 +353,23 @@ class Run(_M):
     optical: bool = True  # false: no optical photons (fast runs for energy deposit or generator checks)
 
 
+def divider_gap(a, b):
+    """Gap (mm) between two pad rectangles (x0, x1, y0, y1) that sit side by side along x or along y."""
+    gx = max(a[0] - b[1], b[0] - a[1])
+    gy = max(a[2] - b[3], b[2] - a[3])
+    if gx > 1e-9 and gy < -1e-9:
+        return gx
+    if gy > 1e-9 and gx < -1e-9:
+        return gy
+    raise ValueError("the pads are not side by side with a gap (they touch, overlap or sit diagonally)")
+
+
 class Config(_M):
     slab: Slab
     segmentation: Segmentation = Segmentation()
-    pad: Pad
+    pad: Pad | None = None  # one shared pad (older configs); use `pads` for several
+    pads: List[PadItem] | None = None
+    dividers: List[Divider] = Field(default_factory=list)
     sipm: SiPM
     coupling: Coupling = Coupling()
     surfaces: Surfaces = Surfaces()
@@ -296,18 +378,100 @@ class Config(_M):
     pictures: Pictures = Pictures()
     meshes: Meshes = Meshes()
 
+    def resolved_pads(self) -> list:
+        """Pads as dicts {name, size, center [x, y], material}. A legacy shared pad is one pad centred on x = y = 0;
+        legacy `per_sipm` gives one pad per SiPM with the SiPM footprint and thickness pad.size[2]."""
+        pos = [list(q) for q in self.sipm.positions]
+        if self.pads is None:
+            pz = self.pad.size[2]
+            if self.pad.per_sipm:
+                return [{"name": f"Pad_{k}", "size": [self.sipm.size[0], self.sipm.size[1], pz], "center": q,
+                         "material": self.pad.material} for k, q in enumerate(pos)]
+            return [{"name": "Pad", "size": list(self.pad.size), "center": [0.0, 0.0], "material": self.pad.material}]
+        out = []
+        for i, q in enumerate(self.pads):
+            c = list(q.position) if q.position is not None else (pos[q.at_sipm] if q.at_sipm < len(pos) else None)
+            out.append({"name": f"Pad_{i}", "size": list(q.size), "center": c, "material": q.material})
+        return out
+
+    def _pad_checks(self, lx: float, ly: float) -> list:
+        errs = []
+        rep = set(self.meshes.replace)
+        if rep & {"pad", "sipm", "slab"}:
+            return errs  # mesh parts: Geant4 does the overlap check
+        for i, q in enumerate(self.sipm.positions):
+            if len(q) != 2:
+                errs.append(f"sipm.positions[{i}]={q}: expected [x, y]")
+        if errs:
+            return errs
+        hx, hy = self.sipm.size[0] / 2, self.sipm.size[1] / 2
+        if self.pads is None and self.pad.per_sipm:
+            for i, q in enumerate(self.sipm.positions):
+                if abs(q[0]) + hx > lx / 2 + 1e-9 or abs(q[1]) + hy > ly / 2 + 1e-9:
+                    errs.append(f"sipm.positions[{i}]={q}: SiPM sticks out of the slab {[lx, ly]}")
+            return errs
+        rp = self.resolved_pads()
+        for i, q in enumerate(rp):
+            if q["center"] is None:
+                errs.append(f"pads[{i}].at_sipm={self.pads[i].at_sipm}: only {len(self.sipm.positions)} SiPM(s)")
+        if errs:
+            return errs
+        rect = lambda q: (q["center"][0] - q["size"][0] / 2, q["center"][0] + q["size"][0] / 2,
+                          q["center"][1] - q["size"][1] / 2, q["center"][1] + q["size"][1] / 2)
+        for i, q in enumerate(rp):
+            x0, x1, y0, y1 = rect(q)
+            if x0 < -lx / 2 - 1e-9 or x1 > lx / 2 + 1e-9 or y0 < -ly / 2 - 1e-9 or y1 > ly / 2 + 1e-9:
+                what = "pad.size" if self.pads is None else f"pads[{i}]"
+                errs.append(f"{what} {q['size'][:2]} at {q['center']} does not fit on slab.size {[lx, ly]}")
+        for i, q in enumerate(self.sipm.positions):
+            if not any(r[0] - 1e-9 <= q[0] - hx and q[0] + hx <= r[1] + 1e-9 and r[2] - 1e-9 <= q[1] - hy and
+                       q[1] + hy <= r[3] + 1e-9 for r in map(rect, rp)):
+                if self.pads is None:
+                    errs.append(f"sipm.positions[{i}]={q}: SiPM {self.sipm.size[:2]} sticks out of the pad {self.pad.size[:2]}")
+                else:
+                    errs.append(f"sipm.positions[{i}]={q}: SiPM {self.sipm.size[:2]} is not fully on a single pad")
+        for i in range(len(rp)):
+            for j in range(i + 1, len(rp)):
+                a, b = rect(rp[i]), rect(rp[j])
+                if a[0] < b[1] - 1e-9 and b[0] < a[1] - 1e-9 and a[2] < b[3] - 1e-9 and b[2] < a[3] - 1e-9:
+                    errs.append(f"pads[{i}] and pads[{j}] overlap")
+        for i, d in enumerate(self.dividers):
+            i0, i1 = d.between
+            if not (0 <= i0 < len(rp) and 0 <= i1 < len(rp)) or i0 == i1:
+                errs.append(f"dividers[{i}].between={d.between}: needs two different pad indices below {len(rp)}")
+                continue
+            try:
+                gap = divider_gap(rect(rp[i0]), rect(rp[i1]))
+            except ValueError as e:
+                errs.append(f"dividers[{i}] (pads {i0}, {i1}): {e}")
+                continue
+            if d.thickness is not None and d.thickness > gap + 1e-9:
+                errs.append(f"dividers[{i}].thickness={d.thickness} is larger than the gap {gap:g} between pads {i0} and {i1}")
+        return errs
+
     @model_validator(mode="after")
     def _cross_checks(self):
         errs = []
         for field, name in [
             ("slab.material", self.slab.material),
-            ("pad.material", self.pad.material),
             ("sipm.material", self.sipm.material),
             ("coupling.material", self.coupling.material),
             ("segmentation.barrier_material", self.segmentation.barrier_material),
         ]:
             if not material_path(name).is_file():
                 errs.append(f"{field}: no material file {material_path(name)} for '{name}'")
+        if (self.pad is None) == (self.pads is None):
+            raise ValueError("config: give exactly one of `pad` (one shared pad) or `pads` (a list of pads)")
+        pad_mats = [("pad.material", self.pad.material)] if self.pad else [
+            (f"pads[{i}].material", q.material) for i, q in enumerate(self.pads)]
+        div_mats = [(f"dividers[{i}].material", d.material) for i, d in enumerate(self.dividers) if d.type != "air"]
+        for field, name in pad_mats + div_mats:
+            if not material_path(name).is_file():
+                errs.append(f"{field}: no material file {material_path(name)} for '{name}'")
+        for i, d in enumerate(self.dividers):
+            sn = d.surface_name()
+            if sn and not surface_path(sn).is_file():
+                errs.append(f"dividers[{i}].surface: unknown surface preset '{sn}'")
         for field, name in [("surfaces.slab", self.surfaces.slab), ("surfaces.barrier", self.surfaces.barrier)]:
             if not surface_path(name).is_file():
                 known = sorted(p.stem for p in (DATA_DIR / "surfaces").glob("*.yaml"))
@@ -320,27 +484,7 @@ class Config(_M):
             errs.append(f"segmentation: nx={s.nx} with barriers/gaps ({gaps_x} mm) leaves no room in slab.size[0]={lx}")
         if ly - gaps_y <= 0:
             errs.append(f"segmentation: ny={s.ny} with barriers/gaps ({gaps_y} mm) leaves no room in slab.size[1]={ly}")
-        px, py = self.pad.size[0], self.pad.size[1]
-        if self.pad.per_sipm and "sipm" not in self.meshes.replace and "slab" not in self.meshes.replace:
-            hx, hy = self.sipm.size[0] / 2, self.sipm.size[1] / 2
-            for i, p in enumerate(self.sipm.positions):
-                if len(p) != 2:
-                    errs.append(f"sipm.positions[{i}]={p}: expected [x, y]")
-                elif abs(p[0]) + hx > lx / 2 + 1e-9 or abs(p[1]) + hy > ly / 2 + 1e-9:
-                    errs.append(f"sipm.positions[{i}]={p}: SiPM sticks out of the slab {self.slab.size[:2]}")
-        elif "pad" not in self.meshes.replace and "slab" not in self.meshes.replace and (px > lx or py > ly):
-            errs.append(f"pad.size {self.pad.size[:2]} does not fit on slab.size {self.slab.size[:2]}")
-        for i, p in enumerate(self.sipm.positions):
-            if "sipm" in self.meshes.replace or "pad" in self.meshes.replace or self.pad.per_sipm:
-                break
-            if len(p) != 2:
-                errs.append(f"sipm.positions[{i}]={p}: expected [x, y]")
-                continue
-            hx, hy = self.sipm.size[0] / 2, self.sipm.size[1] / 2
-            if abs(p[0]) + hx > px / 2 + 1e-9 or abs(p[1]) + hy > py / 2 + 1e-9:
-                errs.append(
-                    f"sipm.positions[{i}]={p}: SiPM {self.sipm.size[:2]} sticks out of the pad {self.pad.size[:2]}"
-                )
+        errs += self._pad_checks(lx, ly)
         if errs:
             raise ValueError("; ".join(errs))
         return self

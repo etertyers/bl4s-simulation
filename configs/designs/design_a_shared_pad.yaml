@@ -1,0 +1,11 @@
+# Design A: current design, one shared pad (16 x 8 x 1) under both SiPMs, plain slab. Units: mm, MeV. See docs/design_study.md.
+slab: {size: [50, 50, 10], material: polystyrene_ppo_popop}   # z -10..0
+pad: {size: [16, 8, 1], material: silicone}
+sipm:
+  size: [7.13, 7.13, 0.7]
+  spacing: 8                             # centre-to-centre along x, SiPMs at +-spacing/2
+  material: silicon
+coupling: {thickness: 0.0, index: 1.46, absorption_length: 1000.0}
+surfaces: {slab: bare, barrier: ptfe}
+source: {type: beam, particle: mu-, momentum_MeV: 1000, hit: [-12, 0], direction: [0, 0, -1], start_z: 50}
+run: {events: 100, threads: 4, seed: 12345}

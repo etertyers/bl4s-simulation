@@ -18,7 +18,7 @@ FATE = {1: ("detected at SiPM", "#2a78d6"), 2: ("absorbed in bulk", "#b5b3ad"), 
         4: ("left the world", "#d6a52a"), 0: ("other", "#8a7bd6")}
 PDG_COLORS = {13: ("mu-", "#0b0b0b"), -13: ("mu+", "#0b0b0b"), 11: ("e-", "#2e9e6b"), -11: ("e+", "#2e9e6b"),
               22: ("gamma", "#d64a8a")}
-KIND_COLORS = {"segment": "#9ecae1", "barrier": "#636363", "pad": "#fdae6b", "coupling": "#74c476", "sipm": "#d62728"}
+KIND_COLORS = {"segment": "#9ecae1", "barrier": "#636363", "pad": "#fdae6b", "coupling": "#74c476", "sipm": "#d62728", "divider": "#333333"}
 
 
 def load_tracks(run_dir):
