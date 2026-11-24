@@ -50,8 +50,8 @@ def test_export_then_import_gives_the_same_geometry(path, tmp_path):
 def test_exported_step_has_one_named_product_per_part(tmp_path):
     out = st.export_step(load_config(ROOT / "configs/designs/design_d_segmented.yaml"), tmp_path / "d.step")
     names = [p.name for p in st.read_step(out)]
-    assert sorted(names) == sorted(["Scintillator 0_0", "Scintillator 1_0", "Barrier x0", "Optical Pad 0", "Optical Pad 1",
-                                    "SiPM 1", "SiPM 2", "Barrier divider 0"])
+    assert sorted(names) == sorted(["Scintillator segment 1", "Scintillator segment 2", "Barrier 1", "Pad 1", "Pad 2",
+                                    "SiPM 1", "SiPM 2", "Divider 1"])
 
 
 def test_roundtrip_crosstalk_matches_within_errors(tmp_path):
@@ -84,7 +84,7 @@ def test_roundtrip_crosstalk_matches_within_errors(tmp_path):
 def test_unmatched_part_names_need_a_mapping(tmp_path):
     cfg = load_config(ROOT / "configs/baseline.yaml")
     out = st.export_step(cfg, tmp_path / "x.step")
-    text = out.read_text().replace("'Scintillator'", "'Block A'")
+    text = out.read_text().replace("'Scintillator segment 1'", "'Block A'")
     odd = tmp_path / "odd.step"
     odd.write_text(text)
     with pytest.raises(ConfigError, match=r"no role for part\(s\) \['Block A'\]"):

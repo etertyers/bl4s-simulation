@@ -105,10 +105,23 @@ light yield and crosstalk as `configs/baseline.yaml` within statistics (test). H
 python -m bl4s import-step cad/Scintillator_Pad_SiPM.step      # writes configs/scintillator_pad_sipm.yaml
 python -m bl4s export-step configs/designs/design_d_segmented.yaml -o cad/design_d.step   # import this in Onshape
 ```
-Name the parts after their role (`Scintillator`, `Optical Pad`, `SiPM 1`, `Barrier`, `Reflector`); names that do not
+Name the parts after their role (`Scintillator`, `Pad`, `SiPM 1`, `Barrier`, `Reflector`); names that do not
 match go in a small mapping YAML (`--mapping`). Onshape STEP files are in metres; the importer converts to mm. Boxes
 only (curved parts: STL route). Details, mapping format and limits: `docs/onshape_export.md`. Needs `python-gmsh`
 (in `environment.yml`).
+
+**Cleaner export (checkpoint 17).** `export-step` prints only the file path. Every part is named by role and index
+(`Scintillator segment 1`, `Barrier 1`, `Pad 1`, `Coupling 1`, `SiPM 1`, `Divider 1`, `Reflective divider 1`) and
+carries a per-role colour, so Onshape shows a labelled, coloured part list, and `import-step` reads the same names
+back with no mapping YAML (test: `tests/test_cp17_export.py`).
+```
+python -m bl4s export-featurescript configs/designs/design_d_segmented.yaml     # writes cad/design_d_segmented.fs
+```
+Open the file, copy it into an Onshape Feature Studio and add the feature to a Part Studio. Same style as
+`cad/Features.txt`: one named, coloured body per part (`setProperty`), and every length (slab, barrier, gap, pads,
+SiPM size and positions, coupling, dividers) is a feature parameter whose default is the config value. Segment and
+divider counts are fixed at export time. The generated corner expressions are evaluated in a test and compared with
+the simulation geometry for every config and design. `-o` sets the output file, `--force` overwrites.
 
 ## Interactive GUI (checkpoints 9-13)
 
