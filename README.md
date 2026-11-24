@@ -100,6 +100,16 @@ mesh parts. `configs/baseline_mesh.yaml` is the baseline tile from `cad/stl/base
 light yield and crosstalk as `configs/baseline.yaml` within statistics (test). How to export from Onshape:
 `docs/onshape_export.md`.
 
+## Onshape round trip (checkpoint 15)
+```
+python -m bl4s import-step cad/Scintillator_Pad_SiPM.step      # writes configs/scintillator_pad_sipm.yaml
+python -m bl4s export-step configs/designs/design_d_segmented.yaml -o cad/design_d.step   # import this in Onshape
+```
+Name the parts after their role (`Scintillator`, `Optical Pad`, `SiPM 1`, `Barrier`, `Reflector`); names that do not
+match go in a small mapping YAML (`--mapping`). Onshape STEP files are in metres; the importer converts to mm. Boxes
+only (curved parts: STL route). Details, mapping format and limits: `docs/onshape_export.md`. Needs `python-gmsh`
+(in `environment.yml`).
+
 ## Interactive GUI (checkpoints 9-13)
 
 ```
