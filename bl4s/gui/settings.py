@@ -189,7 +189,7 @@ def save_preset(name: str, cfg: Config, directory: Path = CONFIG_DIR, overwrite:
 
 
 def list_presets(directory: Path = CONFIG_DIR) -> list[Path]:
-    return sorted(Path(directory).glob("*.yaml"))
+    return [p for p in sorted(Path(directory).glob("*.yaml")) if p.name != "site.yaml"]  # site.yaml is the site grid, not a run config
 
 
 DESIGN_DIR = CONFIG_DIR / "designs"

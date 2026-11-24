@@ -172,3 +172,28 @@ missing Geant4 build are shown as messages, not tracebacks. Screenshots above ar
 (headless Chromium via playwright; `python -m playwright install chromium` once).
 
 New config option used by the GUI tests: `pad.per_sipm: true` gives each SiPM its own pad (no shared pad between segments).
+
+## Static showcase site (checkpoint 18)
+
+A self-contained site with precomputed results: plain HTML/JS, Plotly.js from a pinned CDN version (`PLOTLY_VERSION` in `bl4s/site.py`), no server and no Python in the browser. The grid is `configs/site.yaml`: designs A-E x barrier preset x coupling medium x source (cosmic, beam), 60 combinations by default (about 36 distinct simulations, because the barrier preset changes nothing in the unsegmented designs A-C). Per combination it stores geometry, 3 example events (charged tracks plus a capped sample of photon paths coloured by fate), the crosstalk breakdown with errors, light yield and pulse-height spectra as small JSON files under `site/data/<run key>/`.
+
+**Build** (needs `build/bl4s_sim`; prints the combinations and a runtime estimate first):
+```
+python -m bl4s build-site configs/site.yaml --dry-run   # estimate only
+python -m bl4s build-site configs/site.yaml             # writes site/ (gitignored)
+```
+Runs and payloads are cached in `out/site_cache/`, so a rerun only simulates what is new or changed (a new event count, source or design is a new run key); `--force` recomputes everything. `exclude:` in the site config removes combinations, and the page then disables those options. The build stops if any file reaches 25 MB (Cloudflare Pages limit); typical files are well under 0.2 MB.
+
+**Preview locally:**
+```
+python -m http.server -d site
+# open http://localhost:8000
+```
+The page keeps its selection in the URL hash, so a link such as `#design=D&barrier=ptfe&coupling=grease&source=beam` opens that view.
+
+**Deploy** to Cloudflare Pages (not done by the build; run it yourself):
+```
+npx wrangler login
+npx wrangler pages deploy site --project-name bl4s-simulation
+```
+The page states that the optical constants are provisional until bench measurements; keep that note when editing `bl4s/site_assets/index.html`. Tests: `pytest -q tests/test_cp18_site.py` (the browser test uses headless Chromium from `playwright-python`, and serves Plotly from the installed `plotly` package instead of the CDN).

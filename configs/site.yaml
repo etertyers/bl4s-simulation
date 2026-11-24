@@ -1,0 +1,18 @@
+# Grid for the static showcase site (python -m bl4s build-site configs/site.yaml). Units: mm, MeV.
+# 5 designs x 3 barrier presets x 2 coupling media x 2 sources = 60 combinations. The barrier preset only exists in the
+# segmented designs (D, E): A-C share one run for all three barriers, so about 36 simulations are needed.
+title: "BL4S scintillator crosstalk explorer"
+designs: [A, B, C, D, E]
+barriers: [ptfe, esr, absorber]     # presets in data/surfaces/
+couplings: [grease, air]            # keys of data/coupling_media.yaml
+sources: [cosmic, beam]
+beam: {events: 300, hit: [-12.0, 0.0], seed: 1000}   # 1 GeV mu- straight down onto the slab, over SiPM 1's side
+cosmic: {events: 600, seed: 1001}                    # cos^2 zenith, sea-level spectrum; about a third hit the slab
+example_events: 3
+photons_per_event: 150              # photon paths drawn per example event (an evenly spaced sample of the recorded ones)
+photon_sample_recorded: 300         # photons the simulation records per example event
+histogram_bins: 40
+threads: 8
+throughput_events_per_s: 15         # only for the runtime estimate (baseline: 19 events/s with 8 threads, cp6)
+analysis_s_per_run: 6
+cache_dir: out/site_cache           # runs and JSON payloads are cached here; reruns skip what is already computed
