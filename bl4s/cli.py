@@ -32,6 +32,10 @@ def build_parser() -> argparse.ArgumentParser:
     est.add_argument("target", help="config file")
     est.add_argument("-o", "--output", help="STEP file to write (default cad/<config name>.step)")
     est.add_argument("--force", action="store_true", help="overwrite an existing output file")
+    efs = sub.add_parser("export-featurescript", help="Write a config as an Onshape FeatureScript feature (paste into a Feature Studio)")
+    efs.add_argument("target", help="config file")
+    efs.add_argument("-o", "--output", help="FeatureScript file to write (default cad/<config name>.fs)")
+    efs.add_argument("--force", action="store_true", help="overwrite an existing output file")
     ds = sub.add_parser("design-study", help="Run designs A-E (beam grid + cosmic muons) and write the ranking and plots")
     ds.add_argument("--beam-events", type=int, default=150, help="events per grid position (default 150)")
     ds.add_argument("--cosmic-events", type=int, default=3000, help="cosmic events per design (default 3000)")
@@ -86,6 +90,18 @@ def main(argv=None) -> int:
                 print(f"{out}: roles {rep['parts']}, frame shift {rep['shift_mm']} mm")
             else:
                 print(st.export_step(load_config(src), out))
+            return 0
+        if args.command == "export-featurescript":
+            from pathlib import Path
+
+            from bl4s import featurescript as fs
+            from bl4s.config import REPO, load_config
+
+            src = Path(args.target)
+            out = Path(args.output) if args.output else REPO / "cad" / (src.stem + ".fs")
+            if out.exists() and not args.force:
+                raise ConfigError(f"{out} already exists (use --force to overwrite)")
+            print(fs.export_featurescript(load_config(src), src.stem, out))
             return 0
         if args.command == "design-study":
             import pandas as pd

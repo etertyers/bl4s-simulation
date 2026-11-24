@@ -7,7 +7,9 @@ The simulation reads STL files (binary or ASCII) with `sim/src/StlReader.cc`.
 
 `python -m bl4s import-step cad/<file>.step [--mapping map.yaml] [-o configs/<name>.yaml]` reads the STEP with gmsh's
 OpenCASCADE reader and writes a config. `python -m bl4s export-step configs/<name>.yaml [-o cad/<name>.step]` writes a
-config's parts as a STEP file with one named part each (millimetres), which Onshape imports as separate parts.
+config's parts as a STEP file (millimetres), which Onshape imports as separate parts named by role and index
+(`Scintillator segment 1`, `Barrier 1`, `Pad 1`, `SiPM 1`, `Divider 1`) and coloured by role. `python -m bl4s export-featurescript
+configs/<name>.yaml` writes `cad/<name>.fs`, an editable Onshape feature with the dimensions as parameters.
 
 - **Units:** Onshape STEP files are in metres. The reader converts from whatever unit the file declares to mm.
 - **Roles by part name** (case-insensitive, first match): `sipm|mppc|photodiode|pmt`, `coupl|grease|glue`,

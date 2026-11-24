@@ -7,7 +7,11 @@ export: write a config's boxes as one STEP file, one named part each, for import
 """
 from __future__ import annotations
 
+import contextlib
+import ctypes
+import os
 import re
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,7 +25,7 @@ ROLES = ("scintillator", "pad", "sipm", "barrier", "reflector", "coupling", "ign
 DEFAULT_RULES = [
     (r"sipm|mppc|photodiode|pmt|photomultiplier", "sipm"),
     (r"coupl|grease|glue|adhesive|cement", "coupling"),
-    (r"reflector|wrap|foil|tyvek|ptfe|esr|mirror", "reflector"),
+    (r"reflector|reflective|wrap|foil|tyvek|ptfe|esr|mirror", "reflector"),
     (r"barrier|divider|separator|septum|wall", "barrier"),
     (r"pad|cookie|interface", "pad"),
     (r"scintillator|slab|tile|segment|plastic|\bej-?\d|\bbc-?\d", "scintillator"),
@@ -50,6 +54,25 @@ class Part:
         return abs(s[0] * s[1] * s[2] - self.volume) <= 1e-4 * self.volume
 
 
+@contextlib.contextmanager
+def _quiet():
+    """Silence OpenCASCADE's progress text, which it writes straight to the C-level stdout/stderr."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    saved = [os.dup(1), os.dup(2)]
+    null = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(null, 1)
+        os.dup2(null, 2)
+        yield
+    finally:
+        ctypes.CDLL(None).fflush(None)  # push buffered C/C++ output into /dev/null before the fds are restored
+        os.dup2(saved[0], 1)
+        os.dup2(saved[1], 2)
+        for fd in (*saved, null):
+            os.close(fd)
+
+
 def _gmsh():
     try:
         import gmsh
@@ -71,8 +94,9 @@ def read_step(path) -> list:
         gmsh.option.setString("Geometry.OCCTargetUnit", "MM")  # convert from whatever length unit the file declares
         gmsh.option.setNumber("Geometry.OCCImportLabels", 1)
         try:
-            gmsh.model.occ.importShapes(str(path))
-            gmsh.model.occ.synchronize()
+            with _quiet():
+                gmsh.model.occ.importShapes(str(path))
+                gmsh.model.occ.synchronize()
         except Exception as e:
             raise ConfigError(f"{path}: cannot read STEP file ({e})") from None
         parts = []
@@ -327,42 +351,55 @@ def write_config_yaml(cfg: dict, path, header: str = "") -> None:
 
 # ---- config -> STEP --------------------------------------------------------------------------------------------
 
-def _part_names(volumes: list) -> dict:
-    """Volume name -> the STEP part name. Names carry the role words the importer looks for."""
-    out = {}
+# Part colours (RGB 0-1) by role, shared by the STEP export and the FeatureScript export.
+ROLE_COLOURS = {
+    "segment": (0.30, 0.55, 0.95),
+    "barrier": (0.25, 0.25, 0.28),
+    "pad": (0.95, 0.75, 0.20),
+    "coupling": (0.60, 0.90, 0.90),
+    "sipm": (0.10, 0.55, 0.25),
+    "divider": (0.08, 0.08, 0.08),
+    "reflective_divider": (0.95, 0.95, 0.95),
+}
+
+
+def part_labels(volumes: list) -> list:
+    """[(volume, part name, colour key)] in volume order. Every part is named by role and a 1-based index per role
+    (Scintillator segment 1, Barrier 1, Pad 1, Coupling 1, SiPM 1, Divider 1). A reflective divider is named
+    'Reflective divider n' so that `import-step` can tell it from an absorbing one without a mapping YAML."""
+    count: dict = {}
+    out = []
     for v in volumes:
-        n = v["name"]
         k = v["kind"]
-        if k == "segment":
-            out[n] = "Scintillator" if n == "Slab" else f"Scintillator {n.removeprefix('Seg_')}"
-        elif k == "pad":
-            out[n] = "Optical Pad" if n == "Pad" else f"Optical Pad {n.removeprefix('Pad_')}"
-        elif k == "sipm":
-            out[n] = f"SiPM {v['sipm_index'] + 1}"
-        elif k == "coupling":
-            out[n] = f"Coupling {n.removeprefix('Coupling_')}"
-        elif k == "barrier":
-            out[n] = f"Barrier {n.removeprefix('Barrier_')}"
-        elif k == "divider":
-            out[n] = ("Reflector divider " if v.get("surface") not in (None, "absorber") else "Barrier divider ") + n.removeprefix("Divider_")
+        if k == "divider":
+            refl = v.get("surface") not in (None, "absorber")
+            label, key = ("Reflective divider", "reflective_divider") if refl else ("Divider", "divider")
+            ck = "divider"
         else:
-            out[n] = n
+            label = {"segment": "Scintillator segment", "pad": "Pad", "sipm": "SiPM", "coupling": "Coupling",
+                     "barrier": "Barrier"}.get(k)
+            if label is None:
+                raise ConfigError(f"cannot name a part of kind '{k}'")
+            key, ck = k, k
+        count[ck] = count.get(ck, 0) + 1
+        out.append((v, f"{label} {count[ck]}", key))
     return out
 
 
 def export_step(cfg, path) -> Path:
-    """Write the boxes of a config (parametric parts only) as a STEP file with one named product per part, in mm."""
+    """Write the boxes of a config (parametric parts only) as a STEP file in mm: one product per part, named by role and
+    index, each with its role colour."""
     from bl4s.geometry import build_geometry
 
     vols = build_geometry(cfg)["volumes"]
     if any("mesh" in v for v in vols):
         raise ConfigError("export-step: configs with mesh parts are not exported (the meshes are already CAD files)")
-    names = _part_names(vols)
+    labels = part_labels(vols)
     gmsh = _gmsh()
     path = Path(path)
     texts = []
-    with tempfile.TemporaryDirectory() as td:
-        for i, v in enumerate(vols):
+    with tempfile.TemporaryDirectory() as td, _quiet():
+        for i, (v, name, key) in enumerate(labels):
             gmsh.initialize()
             try:
                 gmsh.option.setNumber("General.Terminal", 0)
@@ -373,24 +410,40 @@ def export_step(cfg, path) -> Path:
                 gmsh.write(str(f))
             finally:
                 gmsh.finalize()
-            texts.append((names[v["name"]], f.read_text()))
+            texts.append((name, f.read_text(), ROLE_COLOURS[key]))
     path.write_text(_merge_step(texts, path.name))
     return path
 
 
+def _colour_entities(top: int, brep: int, rgb) -> str:
+    """STEP presentation entities (AP214 STYLED_ITEM chain) that colour one solid; ids start after `top`."""
+    n = top
+    ids = [n + k for k in range(1, 9)]
+    c, fc, fa, sf, ss, su, pa, si = ids
+    r, g, b = (f"{v:.4f}" for v in rgb)
+    return (f"#{c} = COLOUR_RGB('',{r},{g},{b});\n#{fc} = FILL_AREA_STYLE_COLOUR('',#{c});\n"
+            f"#{fa} = FILL_AREA_STYLE('',(#{fc}));\n#{sf} = SURFACE_STYLE_FILL_AREA(#{fa});\n"
+            f"#{ss} = SURFACE_SIDE_STYLE('',(#{sf}));\n#{su} = SURFACE_STYLE_USAGE(.BOTH.,#{ss});\n"
+            f"#{pa} = PRESENTATION_STYLE_ASSIGNMENT((#{su}));\n#{si} = STYLED_ITEM('',(#{pa}),#{brep});\n"), n + 8
+
+
 def _merge_step(parts: list, filename: str) -> str:
-    """Join single-part STEP files (gmsh/OpenCASCADE output) into one file: entity numbers are offset per part and
-    the PRODUCT names replaced, so every part is its own product with its own name. All parts declare mm."""
+    """Join single-part STEP files (gmsh/OpenCASCADE output) into one file: entity numbers are offset per part, the
+    PRODUCT names replaced (every part is its own product) and a colour attached to each solid. All parts declare mm.
+    `parts` is [(name, text, rgb)]."""
     head = parts[0][1]
     header = head[:head.index("DATA;") + len("DATA;")]
     header = re.sub(r"FILE_NAME\(\s*'[^']*'", f"FILE_NAME('{filename}'", header, count=1)
     body, offset = [], 0
-    for name, text in parts:
+    for name, text, rgb in parts:
         data = text[text.index("DATA;") + len("DATA;"):text.index("ENDSEC;", text.index("DATA;"))]
         top = max(int(m) for m in re.findall(r"#(\d+)\s*=", data))
+        brep = int(re.search(r"#(\d+)\s*=\s*MANIFOLD_SOLID_BREP", data).group(1))
+        colour, new_top = _colour_entities(top, brep, rgb)
+        data = data.rstrip("\n") + "\n" + colour
         data = re.sub(r"#(\d+)", lambda m: f"#{int(m.group(1)) + offset}", data)
         safe = name.replace("'", "")
         data = re.sub(r"PRODUCT\(\s*'[^']*',\s*'[^']*'", f"PRODUCT('{safe}','{safe}'", data, count=1)
         body.append(data)
-        offset += top
+        offset += new_top
     return header + "".join(body) + "ENDSEC;\nEND-ISO-10303-21;\n"
