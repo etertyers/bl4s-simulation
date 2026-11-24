@@ -6,8 +6,8 @@ import plotly.graph_objects as go
 from bl4s.config import Config
 from bl4s.geometry import build_geometry
 
-KIND_COLOURS = {"segment": "#4c9be8", "barrier": "#e8e8e8", "pad": "#f2b134", "coupling": "#2ca58d", "sipm": "#d1495b"}
-KIND_LABELS = {"segment": "Scintillator", "barrier": "Barrier", "pad": "Optical pad", "coupling": "Coupling layer", "sipm": "SiPM"}
+KIND_COLOURS = {"segment": "#4c9be8", "barrier": "#e8e8e8", "pad": "#f2b134", "coupling": "#2ca58d", "sipm": "#d1495b", "divider": "#444444"}
+KIND_LABELS = {"segment": "Scintillator", "barrier": "Barrier", "pad": "Optical pad", "coupling": "Coupling layer", "sipm": "SiPM", "divider": "Pad divider"}
 _PALETTE = ["#4c9be8", "#f2b134", "#d1495b", "#2ca58d", "#8e6bbf", "#8d99a6", "#e8854a", "#6aa84f"]
 # 12 edges of a box as pairs of corner indices (corners ordered by bit pattern x,y,z)
 _EDGES = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)]

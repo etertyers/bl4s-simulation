@@ -8,7 +8,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 
-COLORS = {"segment": "#9ecae1", "barrier": "#636363", "pad": "#fdae6b", "coupling": "#74c476", "sipm": "#d62728"}
+COLORS = {"segment": "#9ecae1", "barrier": "#636363", "pad": "#fdae6b", "coupling": "#74c476", "sipm": "#d62728", "divider": "#333333"}
 
 
 def plot_geometry(geometry_json, out_png, title="") -> None:

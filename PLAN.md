@@ -114,6 +114,36 @@ Acceptance:
 - Graceful errors, no tracebacks in the UI: failed run, missing data file, no Geant4 build (message says how to build).
 Depends on: 12.
 
+## 14. Design variants in config
+Goal: each SiPM can have its own coupling pad, with dividers and configurable SiPM spacing; preset designs A-E.
+Acceptance:
+- `geometry.pads` list (size, position, material per pad) replaces the single pad; old configs (`pad`, `pad.per_sipm`) still load and give identical geometry.
+- `geometry.dividers` between pads: air gap, reflective preset, or opaque; configurable SiPM spacing.
+- Validation refuses a SiPM not fully on a pad, and overlapping pads/dividers/parts, with clear messages.
+- Preset configs: A shared pad (current); B split pads with an air gap; C split pads with an opaque divider; D segmented slab with PTFE barrier and split pads; E like D with wider SiPM spacing.
+- GUI: Design dropdown loads A-E, all controls still editable.
+- Test: design D with an absorbing barrier and an opaque divider gives zero optical leakage (first investigate the cp12 open issue: absorber leakage 0.04-0.065 with separate pads).
+Depends on: 13.
+
+## 15. Onshape round trip
+Goal: STEP in, config out, and back to Onshape.
+Acceptance:
+- Direct STEP import, converted with a conda-forge tool (gmsh or cadquery; approved to add to `environment.yml`); units handled (Onshape STEP is metres).
+- Parts mapped to roles (scintillator, pad, sipm, barrier, reflector) by part name, with a small mapping YAML for names that do not match.
+- `python -m bl4s import-step cad/<file>.step` generates a config; `python -m bl4s export-step configs/<name>.yaml` writes a STEP for Onshape.
+- Tests: export baseline, re-import, same geometry and same crosstalk within errors; `cad/Scintillator_Pad_SiPM.step` imports as the baseline tile.
+- README: short Onshape section.
+Depends on: 14.
+
+## 16. Design study
+Goal: compare designs A-E for the proposal.
+Acceptance:
+- Designs A-E run with cosmic muons and the beam on a grid of hit positions.
+- Ranked table (crosstalk by component, light yield, uniformity) and comparison plots in `docs/plots/designs/`.
+- GUI Designs tab shows them.
+- `docs/design_study.md`: one-page summary for the proposal.
+Depends on: 15.
+
 ## Progress log
 <!-- Append 2-3 lines per checkpoint: date, checkpoint, what was done, PR link, open issues. -->
 - 2026-11-13, Checkpoint 1 (Environment and skeleton): env, Geant4 app (100 x 1 GeV mu-, 50x50x10 mm polystyrene, MT, ROOT edep ntuple), `bl4s` CLI stub, tests. 100 events: mean 1.92 MeV, MPV 1.62 MeV. PR: see GitHub (branch `cp1-environment-skeleton`). Open: conda env needed `expat`/`zlib` dev packages plus explicit CMake paths on macOS; ntfy skipped (NTFY_TOPIC unset).
@@ -130,3 +160,6 @@ Depends on: 12.
 - 2026-11-23, Checkpoint 12 (Results and A/B compare): `bl4s/gui/results.py` (matrix/breakdown/pulse-height figures from `analyse`, A - B difference with quadrature errors, light-yield difference, one-parameter sweep spec written and validated by the CLI loader, sweep plot), `RunQueue` (run A then B), `SweepManager`, Results / Compare A/B / Sweep tabs; analysis starts on request (the 10k-event run made the app hang). New config option `pad.per_sipm` (one separate pad per SiPM, no shared pad; `tests/test_pad_per_sipm.py`). 138 tests pass. Open: the requested physics test (`tests/test_physics_barrier.py`: absorber optical leakage == 0 and PTFE - absorber > 3 sigma) was NOT added because the simulation contradicts it: with separate pads, 300 events, X_optical(0->1) = 0.029 (bare slab, PTFE barrier), 0.040 (bare, absorber), 0.053 (absorber slab, PTFE), 0.065 (absorber slab, absorber barrier). Absorber is not zero and not below PTFE; needs a decision or a look at how light gets from segment 0 to SiPM 1 here (the old cp3 zero-leakage test uses a 3-segment tile with both SiPMs over the centre segment).
 - 2026-11-23, Checkpoint 13 (Polish and docs): `bl4s/gui/export.py` (2x PNG export button on every figure via kaleido), `safe_main` (unexpected errors shown as a message), missing-build / missing-data-file / failed-run messages, README GUI guide with headless-Chromium screenshots (`scripts/gui_screenshots.py`, playwright-python added to `environment.yml`, `docs/plots/gui/cp13_app_*.png`), sweep tab warns when the coupling index cannot matter. 147 tests pass (9 new). Open: the checkpoint 12 barrier physics test (absorber optical leakage == 0, PTFE > absorber) is still missing because the simulation gives 0.04-0.065 for absorbers; the global `~/.claude/CLAUDE.md` Browser 1 line was not touched (the repo CLAUDE.md has no such line).
 
+- 2026-11-23, Checkpoint 14 (Design variants in config): `pads` list (size, `position` or `at_sipm`, material), `dividers` (air / reflective / opaque, thickness, `span` pads|slab, surface preset; built as `divider` volumes with Geant4 border surfaces to world, segments and pad/SiPM parts), `sipm.spacing`/`count`; validation for SiPM not fully on a pad, overlapping pads, bad dividers; `pad`/`pad.per_sipm` configs unchanged (same boxes, tested). Presets A-E in `configs/designs/`; GUI Design dropdown plus SiPM spacing and divider-type controls; plots `docs/plots/cp14_design_a..e.png` (kaleido). 168 tests pass (21 new, incl. design D absorbing barrier + opaque divider = 0 leaked photons, air-divider control > 0, Geant4 overlap check on A-E). Findings: the cp12 "absorber leaks 0.04-0.065" was real light, not a bug: pads were 0.87 mm apart in air (pad -> air -> pad), and a divider only as long as the pads still lets 4 of 23,550 photons fly round its end (slab top -> air -> SiPM side); a wall spanning the slab (`span: slab`) gives 0. Designs C-E use `span: slab`. Open: designs A-C have an unsegmented slab so their segment crosstalk is not defined (hit segment = 0 only); the divider is a ptfe-material wall with the surface preset doing the optics.
+- 2026-11-23, Checkpoint 15 (Onshape round trip): `bl4s/step.py` on conda-forge `python-gmsh` (OpenCASCADE reader; target unit forced to mm, so Onshape's metre files convert; added to `environment.yml`), roles by part-name rules plus a mapping YAML (exact name, `re:` regex, optional material/surface, `ignore`), `import-step` (config with frame shift report, no silent overwrite) and `export-step` (one named STEP product per part, files merged from per-part OpenCASCADE output because gmsh drops names on write). `cad/Scintillator_Pad_SiPM.step` imports as exactly the baseline boxes; every config in `configs/` and `configs/designs/` exports and re-imports to the same geometry; design D export -> import -> 60-event run gives identical analysis tables (same seed). README Onshape section, `docs/onshape_export.md` updated; plots `docs/plots/cp15_*.png`. 185 tests pass. Open: boxes only (curved parts are refused and pointed to the STL route); materials, surface presets and the source are not carried through STEP (defaults on import); the exported STEP was read back with gmsh, not opened in Onshape itself. Env note: I first tried `cadquery`, but it downgraded geant4 11.4.3 -> 11.4.2 and hdf5 2.2 -> 1.14, which broke the built `bl4s_sim` (libhdf5.320); I removed it and restored geant4 11.4.3 / hdf5 2.2 before any test run on the new env, so nothing was run on 11.4.2.
+- 2026-11-23, Checkpoint 16 (Design study): `bl4s/design_study.py` + `python -m bl4s design-study` (designs A-E, 24-position beam grid x 150 events and 3000 cosmic muons each, same seeds; 125 runs, 21 min), common metric for segmented and unsegmented tiles (hit side, crosstalk by optical / particle / SiPM-internal / total, pe/MeV, uniformity = min/mean), ranked table `docs/plots/designs/ranking.csv`, per-run `runs.csv`, four plots in `docs/plots/designs/`, Designs tab (`bl4s/gui/designs.py`), one-page summary `docs/design_study.md`. Ranking by beam-grid total crosstalk: D 0.0014, E 0.0020, C 0.838, B 0.871, A 0.888; D/E give 36-38 % of A's light and uniformity 0.56-0.60 vs 0.81. 192 tests pass (7 new). Open: A-C have no segments, so their crosstalk is the share of one slab's light seen by the other SiPM (stated in the summary); SiPM saturation is not modelled; uniformity has no error estimate; optical constants still carry CONFIRM marks.

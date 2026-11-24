@@ -1,0 +1,15 @@
+# Design B: split pads (one per SiPM) with an air gap between them, plain slab. Units: mm, MeV. See docs/design_study.md.
+slab: {size: [50, 50, 10], material: polystyrene_ppo_popop}   # z -10..0
+pads:                                      # z 0..1, one pad under each SiPM (follows sipm.positions)
+  - {size: [7.13, 7.13, 1], at_sipm: 0, material: silicone}
+  - {size: [7.13, 7.13, 1], at_sipm: 1, material: silicone}
+sipm:
+  size: [7.13, 7.13, 0.7]
+  spacing: 8                             # centre-to-centre along x, SiPMs at +-spacing/2
+  material: silicon
+dividers:
+  - {between: [0, 1], type: air}
+coupling: {thickness: 0.0, index: 1.46, absorption_length: 1000.0}
+surfaces: {slab: bare, barrier: ptfe}
+source: {type: beam, particle: mu-, momentum_MeV: 1000, hit: [-12, 0], direction: [0, 0, -1], start_z: 50}
+run: {events: 100, threads: 4, seed: 12345}

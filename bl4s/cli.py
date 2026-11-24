@@ -23,6 +23,19 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument("target", help="run directory (out/<run_id>)")
     pc.add_argument("--events", type=int, nargs="*", help="event ids to draw (default: all stored)")
     pc.add_argument("--max-photons", type=int, default=300)
+    ist = sub.add_parser("import-step", help="Generate a config from a STEP file (Onshape export; parts mapped to roles by name)")
+    ist.add_argument("target", help="STEP file, e.g. cad/Scintillator_Pad_SiPM.step")
+    ist.add_argument("--mapping", help="YAML mapping part names to roles (see docs/onshape_export.md)")
+    ist.add_argument("-o", "--output", help="config to write (default configs/<step name>.yaml)")
+    ist.add_argument("--force", action="store_true", help="overwrite an existing output file")
+    est = sub.add_parser("export-step", help="Write a config's parts as a STEP file to import into Onshape")
+    est.add_argument("target", help="config file")
+    est.add_argument("-o", "--output", help="STEP file to write (default cad/<config name>.step)")
+    est.add_argument("--force", action="store_true", help="overwrite an existing output file")
+    ds = sub.add_parser("design-study", help="Run designs A-E (beam grid + cosmic muons) and write the ranking and plots")
+    ds.add_argument("--beam-events", type=int, default=150, help="events per grid position (default 150)")
+    ds.add_argument("--cosmic-events", type=int, default=3000, help="cosmic events per design (default 3000)")
+    ds.add_argument("--analyse-only", action="store_true", help="rebuild ranking and plots from docs/plots/designs/runs.csv")
     g = sub.add_parser("gui", help="Open the interactive browser app")
     g.add_argument("--port", type=int, default=8501)
     g.add_argument("--headless", action="store_true", help="do not open a browser window")
@@ -51,6 +64,38 @@ def main(argv=None) -> int:
             print(f"light yield: {s['pe_per_MeV']:.1f} +- {s['pe_per_MeV_error']:.1f} pe/MeV over {s['n_events']} events; "
                   f"trigger fraction per SiPM: {', '.join(f'{t:.2f}' for t in s['trigger_fraction'])}")
             print(f"written: {args.target}/analysis/crosstalk.csv, summary.csv, per_event.csv")
+            return 0
+        if args.command in ("import-step", "export-step"):
+            from pathlib import Path
+
+            from bl4s import step as st
+            from bl4s.config import REPO, load_config
+
+            src = Path(args.target)
+            if args.command == "import-step":
+                out = Path(args.output) if args.output else REPO / "configs" / (src.stem.lower() + ".yaml")
+            else:
+                out = Path(args.output) if args.output else REPO / "cad" / (src.stem + ".step")
+            if out.exists() and not args.force:
+                raise ConfigError(f"{out} already exists (use --force to overwrite)")
+            if args.command == "import-step":
+                cfg, rep = st.import_step(src, args.mapping)
+                st.write_config_yaml(cfg, out, f"# Imported from {src.name} by `bl4s import-step`. Units: mm, MeV.\n"
+                                               f"# Frame shifted by {rep['shift_mm']} mm so the scintillator is centred with its top at z = 0.\n"
+                                               f"# Parts: {rep['parts']}\n# Materials, surfaces, source and run are defaults: edit them.\n")
+                print(f"{out}: roles {rep['parts']}, frame shift {rep['shift_mm']} mm")
+            else:
+                print(st.export_step(load_config(src), out))
+            return 0
+        if args.command == "design-study":
+            import pandas as pd
+
+            from bl4s import design_study as D
+
+            runs = pd.read_csv(D.OUT_DIR / "runs.csv") if args.analyse_only else D.run_study(args.beam_events, args.cosmic_events)
+            rk = D.save_ranking(runs)
+            D.make_plots(runs, rk)
+            print(rk[["rank", "design", "X_optical", "X_particle", "X_sipm", "X_total", "pe_per_MeV", "uniformity"]].round(3).to_string(index=False))
             return 0
         if args.command == "pictures":
             from pathlib import Path

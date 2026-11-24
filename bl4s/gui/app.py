@@ -17,6 +17,7 @@ from bl4s.gui.runmanager import RunManager, RunQueue, SweepManager, check_ready
 from bl4s.gui.geometry_view import KIND_LABELS, geometry_figure
 
 CONFIG_DIR = S.CONFIG_DIR
+NO_DESIGN = "(none)"
 list_configs = S.list_presets
 
 
@@ -42,9 +43,17 @@ def _pick_figure(cfg_dict: dict) -> go.Figure:
     xs, ys = S.pick_grid((sx, sy), 1.0)
     fig = go.Figure(go.Scatter(x=xs, y=ys, mode="markers", marker=dict(size=4, color="rgba(76,155,232,0.35)"),
                                hovertemplate="x=%{x:.1f} y=%{y:.1f}<extra></extra>"))
-    px, py, _ = cfg_dict["pad"]["size"]
     fig.add_shape(type="rect", x0=-sx / 2, x1=sx / 2, y0=-sy / 2, y1=sy / 2, line=dict(color="#4c9be8"))
-    fig.add_shape(type="rect", x0=-px / 2, x1=px / 2, y0=-py / 2, y1=py / 2, line=dict(color="#f2b134"))
+    try:  # pads and dividers as built (a half-edited config may not validate; then only the slab is drawn)
+        from bl4s.config import parse_config
+        from bl4s.geometry import build_geometry
+        for v in build_geometry(parse_config(cfg_dict))["volumes"]:
+            if v["kind"] in ("pad", "divider"):
+                fig.add_shape(type="rect", x0=v["center"][0] - v["half"][0], x1=v["center"][0] + v["half"][0],
+                              y0=v["center"][1] - v["half"][1], y1=v["center"][1] + v["half"][1],
+                              line=dict(color="#f2b134" if v["kind"] == "pad" else "#636363"))
+    except Exception:
+        pass
     for x, y in cfg_dict["sipm"]["positions"]:
         hx, hy = cfg_dict["sipm"]["size"][0] / 2, cfg_dict["sipm"]["size"][1] / 2
         fig.add_shape(type="rect", x0=x - hx, x1=x + hx, y0=y - hy, y1=y + hy, line=dict(color="#d1495b"))
@@ -171,6 +180,22 @@ def _results_tab() -> None:
         st.rerun()
 
 
+def _designs_tab() -> None:
+    from bl4s.gui import designs as DS
+
+    study = DS.load_study()
+    if study is None:
+        st.info("The design study has not been run. In a terminal: `python -m bl4s design-study` (about 25 minutes).")
+        return
+    ranking, runs, images = study
+    st.caption("Designs A-E, 1 GeV muon beam on a grid of hit positions and cosmic muons. Crosstalk = pe in the other "
+               "SiPM per pe in the hit side's SiPM (mean over the grid, ± statistical error). Ranked by total crosstalk. "
+               "Written up in docs/design_study.md.")
+    st.dataframe(DS.display_table(ranking, DS.design_titles()), hide_index=True, use_container_width=True)
+    for path, caption in images:
+        st.image(str(path), caption=caption)
+
+
 def _compare_tab(cfg, choice) -> None:
     runs = R.list_runs()
     st.subheader("Compare two runs")
@@ -294,15 +319,25 @@ def main() -> None:
 
     with st.sidebar:
         st.header("Preset")
+        ss = st.session_state
         choice = st.selectbox("Load config", files, format_func=lambda p: p.name, key="choice")
-        if st.session_state.get("loaded") != str(choice):
-            cfg0, err0 = S.load_preset(choice)
+        to_load = None
+        if ss.get("last_choice") != str(choice):
+            ss["last_choice"], ss["design"], ss["last_design"], to_load = str(choice), NO_DESIGN, NO_DESIGN, choice
+        designs = S.list_designs()
+        design = st.selectbox("Design", [NO_DESIGN] + list(designs), key="design",
+                              help="Preset designs A-E (configs/designs/). Loads the design; every control stays editable.")
+        if design != ss.get("last_design"):
+            ss["last_design"] = design
+            if design != NO_DESIGN:
+                to_load = designs[design]
+        if to_load is not None:
+            cfg0, err0 = S.load_preset(to_load)
             if err0:
-                st.error(f"Cannot load {choice.name}:\n\n{err0}")
+                st.error(f"Cannot load {Path(to_load).name}:\n\n{err0}")
                 return
             _init_state(cfg0)
-            st.session_state["loaded"] = str(choice)
-        ss = st.session_state
+            ss["loaded"] = str(to_load)
         st.header("Scintillator")
         c = st.columns(3)
         c[0].number_input("x (mm)", key="s_slab_x", min_value=0.0, step=1.0)
@@ -329,6 +364,10 @@ def main() -> None:
             m = media[ss["s_coupling_medium"]]
             st.caption(f"n = {m['index']}, {m['thickness']} mm. {m['source']}")
         st.selectbox("SiPM model", opt["sipm_model"], key="s_sipm_model")
+        if ss.get("s_sipm_spacing") is not None:
+            st.number_input("SiPM spacing, centre to centre (mm)", key="s_sipm_spacing", min_value=0.1, step=0.5)
+        if ss.get("s_divider_type") is not None:
+            st.selectbox("Divider between pads", ["air", "reflective", "opaque"], key="s_divider_type")
         st.header("Source")
         st.selectbox("Type", opt["source_type"], key="s_source_type")
         t = ss["s_source_type"]
@@ -391,7 +430,8 @@ def main() -> None:
             st.plotly_chart(_pick_figure(d), width="stretch", key="pick_chart", on_select="rerun",
                             selection_mode="points")
     with left:
-        tab_geo, tab_ev, tab_res, tab_cmp, tab_sw = st.tabs(["Geometry", "Events", "Results", "Compare A/B", "Sweep"])
+        tab_geo, tab_ev, tab_res, tab_cmp, tab_sw, tab_des = st.tabs(
+            ["Geometry", "Events", "Results", "Compare A/B", "Sweep", "Designs"])
         with tab_geo:
             if cfg is not None:
                 try:
@@ -409,6 +449,8 @@ def main() -> None:
             _compare_tab(cfg, choice)
         with tab_sw:
             _sweep_tab(cfg, err)
+        with tab_des:
+            _designs_tab()
 
 
 def safe_main() -> None:

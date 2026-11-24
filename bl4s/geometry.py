@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from bl4s.config import DATA_DIR, Config, ConfigError, material_path, surface_path
+from bl4s.config import DATA_DIR, Config, ConfigError, divider_gap, material_path, surface_path
 from bl4s.optics import parse_material_optics, parse_surface
 
 _FORMULA = re.compile(r"([A-Z][a-z]?)(\d*)")
@@ -96,16 +96,24 @@ def build_geometry(cfg: Config) -> dict:
             yb = -sy / 2 + (j + 1) * wy + j * pitch + seg.gap
             vols.append(_box(f"Barrier_y{j}", "barrier", seg.barrier_material,
                              (-sx / 2, yb, -sz), (sx / 2, yb + seg.barrier_thickness, 0.0)))
-    px, py, pz = cfg.pad.size
     hx, hy, hz = (v / 2 for v in cfg.sipm.size)
-    if "pad" not in replace and cfg.pad.per_sipm:
-        for k, (x, y) in enumerate(cfg.sipm.positions):
-            vols.append(_box(f"Pad_{k}", "pad", cfg.pad.material, (x - hx, y - hy, 0.0), (x + hx, y + hy, pz)))
-    elif "pad" not in replace:
-        vols.append(_box("Pad", "pad", cfg.pad.material, (-px / 2, -py / 2, 0.0), (px / 2, py / 2, pz)))
+    pads = cfg.resolved_pads()
+    if "pad" not in replace:
+        for q in pads:
+            (cx, cy), (qx, qy, qz) = q["center"], q["size"]
+            vols.append(_box(q["name"], "pad", q["material"], (cx - qx / 2, cy - qy / 2, 0.0), (cx + qx / 2, cy + qy / 2, qz)))
     ct = cfg.coupling.thickness
+
+    def pad_top(x, y):
+        """Top of the pad under (x, y): the SiPM stack starts there."""
+        for q in pads:
+            if abs(x - q["center"][0]) <= q["size"][0] / 2 + 1e-9 and abs(y - q["center"][1]) <= q["size"][1] / 2 + 1e-9:
+                return q["size"][2]
+        return pads[0]["size"][2]
+
+    stack_top = {}
     for k, (x, y) in enumerate(cfg.sipm.positions):
-        z0 = pz
+        z0 = pad_top(x, y)
         if ct > 0 and "coupling" not in replace:
             vols.append(_box(f"Coupling_{k}", "coupling", "coupling_layer",
                              (x - hx, y - hy, z0), (x + hx, y + hy, z0 + ct)))
@@ -114,6 +122,40 @@ def build_geometry(cfg: Config) -> dict:
             vols.append(_box(f"SiPM_{k}", "sipm", cfg.sipm.material,
                              (x - hx, y - hy, z0), (x + hx, y + hy, z0 + 2 * hz)))
             vols[-1]["sipm_index"] = k
+        stack_top[k] = z0 + 2 * hz
+    div_surfaces = {}
+    if not replace & {"pad", "sipm", "slab"}:
+        for i, d in enumerate(cfg.dividers):
+            if d.type == "air":
+                continue
+            qa, qb = (pads[j] for j in d.between)
+            ra = (qa["center"][0] - qa["size"][0] / 2, qa["center"][0] + qa["size"][0] / 2,
+                  qa["center"][1] - qa["size"][1] / 2, qa["center"][1] + qa["size"][1] / 2)
+            rb = (qb["center"][0] - qb["size"][0] / 2, qb["center"][0] + qb["size"][0] / 2,
+                  qb["center"][1] - qb["size"][1] / 2, qb["center"][1] + qb["size"][1] / 2)
+            gap = divider_gap(ra, rb)
+            t = d.thickness if d.thickness is not None else gap
+            # height: the tallest of the two pads' stacks (pad top, or SiPM top where a SiPM sits on it)
+            top = max(qa["size"][2], qb["size"][2])
+            for k, (x, y) in enumerate(cfg.sipm.positions):
+                if pad_top(x, y) in (qa["size"][2], qb["size"][2]) and any(
+                        abs(x - q["center"][0]) <= q["size"][0] / 2 + 1e-9 and abs(y - q["center"][1]) <= q["size"][1] / 2 + 1e-9
+                        for q in (qa, qb)):
+                    top = max(top, stack_top[k])
+            if max(ra[0] - rb[1], rb[0] - ra[1]) > 1e-9:  # separated along x: the wall is a plate normal to x
+                x_mid = (min(ra[1], rb[1]) + max(ra[0], rb[0])) / 2
+                y0, y1 = (-cfg.slab.size[1] / 2, cfg.slab.size[1] / 2) if d.span == "slab" else (min(ra[2], rb[2]), max(ra[3], rb[3]))
+                lo = (x_mid - t / 2, y0, 0.0)
+                hi = (x_mid + t / 2, y1, top)
+            else:  # separated along y
+                y_mid = (min(ra[3], rb[3]) + max(ra[2], rb[2])) / 2
+                x0, x1 = (-cfg.slab.size[0] / 2, cfg.slab.size[0] / 2) if d.span == "slab" else (min(ra[0], rb[0]), max(ra[1], rb[1]))
+                lo = (x0, y_mid - t / 2, 0.0)
+                hi = (x1, y_mid + t / 2, top)
+            sname = d.surface_name()
+            vols.append(_box(f"Divider_{i}", "divider", d.material, lo, hi))
+            vols[-1]["surface"] = sname
+            div_surfaces[sname] = resolve_surface(sname)
     # Mesh parts (STL). Their bounding box feeds the world size; the real overlap check is Geant4's.
     from bl4s.mesh import bounding_box, read_stl
 
@@ -158,6 +200,7 @@ def build_geometry(cfg: Config) -> dict:
         "world": {"material": "air", "half": world_half},
         "materials": materials,
         "surfaces": {"slab": resolve_surface(cfg.surfaces.slab), "barrier": resolve_surface(cfg.surfaces.barrier)},
+        "divider_surfaces": div_surfaces,
         "coupling": cfg.coupling.model_dump(),
         "volumes": vols,
     }
@@ -171,7 +214,8 @@ def _check_optics(cfg: Config, materials: dict) -> None:
         m = materials[name]
         if not m["scintillator"] or not (m["optics"] or {}).get("scintillation"):
             errs.append(f"{field} '{name}' has no scintillation properties (data/materials/{name}.yaml)")
-    optical = [("pad.material", cfg.pad.material), ("sipm.material", cfg.sipm.material), ("air (world)", "air")]
+    optical = [(f"pad {q['name']} material", q["material"]) for q in cfg.resolved_pads()]
+    optical += [("sipm.material", cfg.sipm.material), ("air (world)", "air")]
     optical += [(f"meshes part '{p.name}' material", p.material) for p in cfg.meshes.parts if p.kind in ("pad", "coupling", "sipm")]
     for field, name in optical:
         if not materials[name]["optics"]:

@@ -1,7 +1,31 @@
 # Exporting parts from Onshape for the mesh geometry
 
-The simulation reads STL files (binary or ASCII) with `sim/src/StlReader.cc`; STEP files are kept in `cad/` for
-reference only (no STEP converter is in the environment, and Onshape exports STL directly).
+Two routes: **STEP** (boxes only, round trip with the config, below) and **STL** (any shape, the rest of this page).
+The simulation reads STL files (binary or ASCII) with `sim/src/StlReader.cc`.
+
+## STEP round trip (boxes)
+
+`python -m bl4s import-step cad/<file>.step [--mapping map.yaml] [-o configs/<name>.yaml]` reads the STEP with gmsh's
+OpenCASCADE reader and writes a config. `python -m bl4s export-step configs/<name>.yaml [-o cad/<name>.step]` writes a
+config's parts as a STEP file with one named part each (millimetres), which Onshape imports as separate parts.
+
+- **Units:** Onshape STEP files are in metres. The reader converts from whatever unit the file declares to mm.
+- **Roles by part name** (case-insensitive, first match): `sipm|mppc|photodiode|pmt`, `coupl|grease|glue`,
+  `reflector|wrap|foil|tyvek|ptfe|esr|mirror`, `barrier|divider|separator|septum|wall`, `pad|cookie|interface`,
+  `scintillator|slab|tile|segment|plastic|ej-NNN|bc-NNN`. A part that matches nothing stops the import and the message
+  lists its name. Map it, or override a rule, in a YAML:
+  ```yaml
+  parts:
+    "Block A": scintillator
+    "re:^Wall": {role: barrier, surface: absorber}   # `re:` = regex; optional material and surface
+    "Cable": ignore
+  ```
+- **Frame:** the scintillator is centred in x, y and its top moved to z = 0; the shift is printed and written into the config.
+- **What the config gets:** scintillator parts form the slab or an nx x ny grid, barrier/reflector parts below the slab
+  top become segment barriers, parts above it between two pads become dividers (barrier = opaque, reflector =
+  reflective), SiPM order is by x then y. Materials, surface presets, source and run settings are defaults (PTFE
+  barrier, bare slab, 1 GeV muon at the centre): edit the YAML. The export does not carry them either.
+- **Limits:** every part must be a box (checked by volume). Curved parts: use the STL route.
 
 1. In the Part Studio, right-click each part (slab, pad, each SiPM, barriers, ...) and choose **Export**.
 2. Format **STL**, STL format **Binary** (ASCII also works), Units **Millimeter**, Resolution **Fine** (or custom:

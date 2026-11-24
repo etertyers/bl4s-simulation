@@ -18,6 +18,7 @@ dependencies:
   - pyyaml
   - streamlit
   - plotly
+  - python-gmsh        # STEP import/export (OpenCASCADE reader), checkpoint 15
   - python-kaleido
   - playwright-python
   - pytest
