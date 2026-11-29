@@ -100,6 +100,12 @@ def load_site_config(path) -> SiteConfig:
 
 # ---- combinations and effective configs ------------------------------------------------------------------------
 
+def cosmic_source(cfg) -> dict:
+    from bl4s.design_study import cosmic_source as f
+
+    return f(cfg)
+
+
 def _designs() -> dict:
     from bl4s.design_study import design_files
 
@@ -108,6 +114,12 @@ def _designs() -> dict:
 
 def _media() -> dict:
     return yaml.safe_load((REPO / "data" / "coupling_media.yaml").read_text())
+
+
+def _has_barrier(d: dict) -> bool:
+    """True when the barrier preset does something: a segmented slab, or independent barrier boxes."""
+    seg = d.get("segmentation", {})
+    return seg.get("nx", 1) * seg.get("ny", 1) > 1 or bool(d.get("barriers"))
 
 
 def effective_config(site: SiteConfig, design: str, barrier: str, coupling: str, source: str, designs=None, media=None) -> dict:
@@ -120,12 +132,14 @@ def effective_config(site: SiteConfig, design: str, barrier: str, coupling: str,
     if not (REPO / "data" / "surfaces" / f"{barrier}.yaml").is_file():
         raise ConfigError(f"barrier preset '{barrier}' not found in data/surfaces/")
     d = yaml.safe_load(designs[design].read_text())
-    seg = d.get("segmentation", {})
-    segmented = seg.get("nx", 1) * seg.get("ny", 1) > 1
-    if segmented:
+    if _has_barrier(d):
         d["surfaces"]["barrier"] = barrier
         if (REPO / "data" / "materials" / f"{barrier}.yaml").is_file():
-            d["segmentation"]["barrier_material"] = barrier
+            if "tiles" in d:
+                for b in d.get("barriers", []):
+                    b["material"] = barrier
+            else:
+                d["segmentation"]["barrier_material"] = barrier
     # unsegmented: no barrier exists, so the preset is left at the design's own value (same run for every barrier)
     m = media[coupling]
     d.setdefault("coupling", {}).update(index=m["index"], thickness=m["thickness"])
@@ -133,8 +147,7 @@ def effective_config(site: SiteConfig, design: str, barrier: str, coupling: str,
         d["source"] = {**d["source"], "type": "beam", "hit": list(site.beam.hit)}
         events, seed = site.beam.events, site.beam.seed
     else:
-        d["source"] = {"type": "cosmic", "particle": "mu-", "plane_z": 50, "plane_half_size": [40, 40], "max_zenith_deg": 90,
-                       "energy_min_MeV": 100, "energy_max_MeV": 100000}
+        d["source"] = cosmic_source(parse_config(d))
         events, seed = site.cosmic.events, site.cosmic.seed
     d["run"] = {**d.get("run", {}), "events": events, "seed": seed, "threads": site.threads}
     d["pictures"] = {"events": list(range(min(EVENT_CANDIDATES, events))), "photon_sample": site.photon_sample_recorded}
@@ -389,8 +402,7 @@ def write_site(site: SiteConfig, pl: dict, cache: Path, out: Path, log=print) ->
                       "n_events": r["n_events"]}
     seg = {}
     for d in site.designs:
-        cfg = yaml.safe_load(designs[d].read_text()).get("segmentation", {})
-        seg[d] = cfg.get("nx", 1) * cfg.get("ny", 1) > 1
+        seg[d] = _has_barrier(yaml.safe_load(designs[d].read_text()))
     labels = {"ptfe": "PTFE", "esr": "ESR (specular mirror)", "absorber": "Absorber (black)", "tyvek": "Tyvek", "paper": "White paper",
               "al_foil": "Aluminium foil", "bare": "Bare"}
     index = {

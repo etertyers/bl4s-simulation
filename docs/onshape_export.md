@@ -29,6 +29,16 @@ configs/<name>.yaml` writes `cad/<name>.fs`, an editable Onshape feature with th
   barrier, bare slab, 1 GeV muon at the centre): edit the YAML. The export does not carry them either.
 - **Limits:** every part must be a box (checked by volume). Curved parts: use the STL route.
 
+- **Assemblies and separate tiles (checkpoint 19).** An assembly STEP works directly: instance placements are applied,
+  and parts that share a name are numbered (`SiPM 1 #1`, `SiPM 1 #2`) with a warning; a mapping entry may use either form.
+  Electronics, wires, connectors and the casing (`Walls`, `Bottom`) get the role `ignore` and are listed in the output.
+  Anything that is not one slab with everything on top (bottom or side pads, a barrier reaching past the scintillator)
+  is imported as `tiles`, `barriers` and pads/SiPMs with a `face` (`top`, `bottom`, `x-`, `x+`, `y-`, `y+`). A barrier
+  that fills at least 95 % of its bounding box (rounded edges) is imported as that box, with a warning.
+- `--include-case` also writes `Walls`, `Bottom` (and a barrier that is not a true box) as STL files in
+  `cad/stl/<config name>/` and adds them under `meshes.parts`, the casing as passive PLA (`data/materials/pla.yaml`;
+  no optical properties, so light reaching it is absorbed). Mesh runs are slower and the STL files are needed to rerun.
+
 1. In the Part Studio, right-click each part (slab, pad, each SiPM, barriers, ...) and choose **Export**.
 2. Format **STL**, STL format **Binary** (ASCII also works), Units **Millimeter**, Resolution **Fine** (or custom:
    angle deviation about 5 deg, chord deviation about 0.01 mm). One file per part: do not export the whole

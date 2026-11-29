@@ -63,7 +63,7 @@ def test_design_study_numbers_on_real_runs(tmp_path):
 
 def test_every_design_is_a_valid_two_sipm_config():
     files = D.design_files()
-    assert sorted(files) == list("ABCDE")
+    assert sorted(files) == list("ABCDEF")
     for p in files.values():
         assert len(parse_config(yaml.safe_load(p.read_text())).sipm.positions) == 2
 
@@ -94,8 +94,9 @@ def test_saved_study_results_are_consistent():
     if loaded is None:
         pytest.skip("design study not run")
     ranking, runs, images = loaded
-    assert sorted(ranking.design) == list("ABCDE") and len(images) == 4
+    assert sorted(ranking.design) == list("ABCDEF") and len(images) == 4
     assert set(runs.source) == {"beam", "cosmic"}
     x = ranking.set_index("design").X_total
     assert max(x["D"], x["E"]) < 0.05 and min(x["A"], x["B"], x["C"]) > 0.5
-    assert list(ranking.design[:2]) in (["D", "E"], ["E", "D"])
+    assert max(x["F"], x["D"], x["E"]) < 0.05
+    assert set(ranking.design[:3]) == {"D", "E", "F"}

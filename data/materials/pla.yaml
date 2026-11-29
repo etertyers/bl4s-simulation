@@ -1,0 +1,7 @@
+# PLA (3D-printed casing), polylactic acid (C3H4O2)n. Density: typical PLA datasheet value (about 1.24 g/cm3). CONFIRM.
+# No optics block on purpose: Geant4 absorbs optical photons that reach a material without a refractive index, so the
+# casing is treated as opaque and black. CONFIRM against the printed filament (white PLA would reflect).
+name: pla
+density_g_cm3: 1.24
+components:
+  - {formula: C3H4O2, mass_fraction: 1.0}

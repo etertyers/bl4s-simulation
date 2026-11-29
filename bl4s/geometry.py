@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from bl4s.config import DATA_DIR, Config, ConfigError, divider_gap, material_path, surface_path
+from bl4s.config import (DATA_DIR, FACES, Config, ConfigError, divider_gap, face_axes, material_path, surface_path)
 from bl4s.optics import parse_material_optics, parse_surface
 
 _FORMULA = re.compile(r"([A-Z][a-z]?)(\d*)")
@@ -69,7 +69,19 @@ def _box(name, kind, material, lo, hi, scint=False):
     }
 
 
-def build_geometry(cfg: Config) -> dict:
+def face_box(face: str, w0: float, u: float, v: float, hu: float, hv: float, t: float):
+    """(lo, hi) of a box of in-plane half sizes hu, hv centred on (u, v), growing outwards by t from the plane at w0."""
+    n, sign = FACES[face]
+    a, b = face_axes(face)
+    lo, hi = [0.0] * 3, [0.0] * 3
+    lo[a], hi[a] = u - hu, u + hu
+    lo[b], hi[b] = v - hv, v + hv
+    lo[n], hi[n] = (w0, w0 + t) if sign > 0 else (w0 - t, w0)
+    return tuple(lo), tuple(hi)
+
+
+def _slab_volumes(cfg: Config, replace: set) -> list:
+    """Segments and the barriers between them for the single (optionally segmented) slab."""
     sx, sy, sz = cfg.slab.size
     seg = cfg.segmentation
     vols = []
@@ -79,7 +91,6 @@ def build_geometry(cfg: Config) -> dict:
     nseg = seg.nx * seg.ny
     if nseg > 64:
         raise ConfigError(f"segmentation: {nseg} segments, at most 64 are supported (origin tracking uses a 64-bit mask)")
-    replace = set(cfg.meshes.replace)
     for i in range(seg.nx if "slab" not in replace else 0):
         for j in range(seg.ny):
             x0 = -sx / 2 + i * (wx + pitch)
@@ -96,33 +107,66 @@ def build_geometry(cfg: Config) -> dict:
             yb = -sy / 2 + (j + 1) * wy + j * pitch + seg.gap
             vols.append(_box(f"Barrier_y{j}", "barrier", seg.barrier_material,
                              (-sx / 2, yb, -sz), (sx / 2, yb + seg.barrier_thickness, 0.0)))
+    return vols
+
+
+def build_geometry(cfg: Config) -> dict:
+    replace = set(cfg.meshes.replace)
+    if cfg.tiles is None:
+        vols = _slab_volumes(cfg, replace)
+    else:
+        if len(cfg.tiles) > 64:
+            raise ConfigError(f"tiles: {len(cfg.tiles)} tiles, at most 64 are supported (origin tracking uses a 64-bit mask)")
+        vols = []
+        for i, (lo, hi) in enumerate(cfg.tile_boxes()):
+            vols.append(_box(f"Tile_{i}", "segment", cfg.tiles[i].material, lo, hi, True))
+            vols[-1]["segment_index"] = i
+    for i, b in enumerate(cfg.barriers):
+        lo = [c - s / 2 for c, s in zip(b.position, b.size)]
+        hi = [c + s / 2 for c, s in zip(b.position, b.size)]
+        vols.append(_box(f"Barrier_{i}", "barrier", b.material, lo, hi))
+        vols[-1]["all_faces"] = True  # an independent box: pads and SiPMs get the barrier surface towards it too
     hx, hy, hz = (v / 2 for v in cfg.sipm.size)
     pads = cfg.resolved_pads()
+    boxes = cfg.tile_boxes()
+
+    def face_plane(tile, face):
+        n, sign = FACES[face]
+        return boxes[tile][1 if sign > 0 else 0][n]
+
     if "pad" not in replace:
         for q in pads:
-            (cx, cy), (qx, qy, qz) = q["center"], q["size"]
-            vols.append(_box(q["name"], "pad", q["material"], (cx - qx / 2, cy - qy / 2, 0.0), (cx + qx / 2, cy + qy / 2, qz)))
+            (cu, cv), (qu, qv, qt) = q["center"], q["size"]
+            vols.append(_box(q["name"], "pad", q["material"], *face_box(
+                q["face"], face_plane(q["tile"], q["face"]), cu, cv, qu / 2, qv / 2, qt)))
     ct = cfg.coupling.thickness
+    mounts = cfg.mounts()
 
-    def pad_top(x, y):
-        """Top of the pad under (x, y): the SiPM stack starts there."""
+    def pad_top(k):
+        """Thickness of the pad under SiPM k: the SiPM stack starts there."""
+        u, v = cfg.sipm.positions[k]
         for q in pads:
-            if abs(x - q["center"][0]) <= q["size"][0] / 2 + 1e-9 and abs(y - q["center"][1]) <= q["size"][1] / 2 + 1e-9:
+            if (q["tile"], q["face"]) == mounts[k] and abs(u - q["center"][0]) <= q["size"][0] / 2 + 1e-9 \
+                    and abs(v - q["center"][1]) <= q["size"][1] / 2 + 1e-9:
                 return q["size"][2]
         return pads[0]["size"][2]
 
     stack_top = {}
-    for k, (x, y) in enumerate(cfg.sipm.positions):
-        z0 = pad_top(x, y)
+    for k, (u, v) in enumerate(cfg.sipm.positions):
+        tile, face = mounts[k]
+        sign = FACES[face][1]
+        w = face_plane(tile, face) + sign * pad_top(k)
+        d = pad_top(k)  # distance from the face
         if ct > 0 and "coupling" not in replace:
-            vols.append(_box(f"Coupling_{k}", "coupling", "coupling_layer",
-                             (x - hx, y - hy, z0), (x + hx, y + hy, z0 + ct)))
-            z0 += ct
+            vols.append(_box(f"Coupling_{k}", "coupling", "coupling_layer", *face_box(face, w, u, v, hx, hy, ct)))
+            w += sign * ct
+            d += ct
         if "sipm" not in replace:
-            vols.append(_box(f"SiPM_{k}", "sipm", cfg.sipm.material,
-                             (x - hx, y - hy, z0), (x + hx, y + hy, z0 + 2 * hz)))
+            vols.append(_box(f"SiPM_{k}", "sipm", cfg.sipm.material, *face_box(face, w, u, v, hx, hy, 2 * hz)))
             vols[-1]["sipm_index"] = k
-        stack_top[k] = z0 + 2 * hz
+            if cfg.tiles is not None:
+                vols[-1]["host_segment"] = tile
+        stack_top[k] = d + 2 * hz
     div_surfaces = {}
     if not replace & {"pad", "sipm", "slab"}:
         for i, d in enumerate(cfg.dividers):
@@ -138,7 +182,7 @@ def build_geometry(cfg: Config) -> dict:
             # height: the tallest of the two pads' stacks (pad top, or SiPM top where a SiPM sits on it)
             top = max(qa["size"][2], qb["size"][2])
             for k, (x, y) in enumerate(cfg.sipm.positions):
-                if pad_top(x, y) in (qa["size"][2], qb["size"][2]) and any(
+                if pad_top(k) in (qa["size"][2], qb["size"][2]) and any(
                         abs(x - q["center"][0]) <= q["size"][0] / 2 + 1e-9 and abs(y - q["center"][1]) <= q["size"][1] / 2 + 1e-9
                         for q in (qa, qb)):
                     top = max(top, stack_top[k])
@@ -166,6 +210,8 @@ def build_geometry(cfg: Config) -> dict:
         lo, hi = bounding_box(read_stl(part.path()), part.scale, part.offset)
         v = _box(part.name, part.kind, part.material, lo, hi, part.kind == "segment")
         v.update({"mesh": str(part.path()), "scale": part.scale, "offset": list(part.offset)})
+        if part.kind == "barrier" and cfg.tiles is not None:
+            v["all_faces"] = True
         if part.kind == "segment":
             v["segment_index"] = part.segment_index
         if part.kind == "sipm":
@@ -208,7 +254,10 @@ def build_geometry(cfg: Config) -> dict:
 
 def _check_optics(cfg: Config, materials: dict) -> None:
     errs = []
-    scint = [("slab.material", cfg.slab.material)] if "slab" not in cfg.meshes.replace else []
+    if cfg.tiles is not None:
+        scint = [(f"tiles[{i}].material", t.material) for i, t in enumerate(cfg.tiles)]
+    else:
+        scint = [("slab.material", cfg.slab.material)] if "slab" not in cfg.meshes.replace else []
     scint += [(f"meshes part '{p.name}' material", p.material) for p in cfg.meshes.parts if p.kind == "segment"]
     for field, name in scint:
         m = materials[name]

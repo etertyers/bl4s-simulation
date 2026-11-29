@@ -36,14 +36,15 @@ def built(tmp_path_factory):
     return {"cfg": cfg, "out": out, "logs": logs}
 
 
-def test_default_grid_is_about_sixty_combinations_and_shares_unsegmented_runs():
+def test_default_grid_covers_every_design_and_shares_unsegmented_runs():
     site = S.load_site_config(ROOT / "configs" / "site.yaml")
     pl = S.plan(site)
-    assert len(pl["combos"]) == 60
+    assert len(pl["combos"]) == 72
     keys = {(c["design"], c["barrier"]): c["key"] for c in pl["combos"] if c["coupling"] == "grease" and c["source"] == "beam"}
     assert keys[("A", "ptfe")] == keys[("A", "absorber")]          # no barrier in an unsegmented slab: same run
     assert keys[("D", "ptfe")] != keys[("D", "absorber")]          # a segmented design does depend on it
-    assert len(pl["runs"]) == 36
+    assert len(pl["runs"]) == 48
+    assert keys[("F", "ptfe")] != keys[("F", "absorber")]
 
 
 def test_site_config_refuses_bad_input(tmp_path):

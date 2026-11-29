@@ -39,6 +39,38 @@ class Slab(_M):
     material: str = "polystyrene_ppo_popop"
 
 
+# Tile faces: name -> (normal axis, outward sign). Positions on a face are the other two global axes, in x, y, z order:
+# top/bottom [x, y], x-/x+ [y, z], y-/y+ [x, z].
+FACES = {"top": (2, 1), "bottom": (2, -1), "x-": (0, -1), "x+": (0, 1), "y-": (1, -1), "y+": (1, 1)}
+Face = Literal["top", "bottom", "x-", "x+", "y-", "y+"]
+
+
+def face_axes(face: str) -> tuple:
+    """The two in-plane axes of a face."""
+    return tuple(a for a in range(3) if a != FACES[face][0])
+
+
+class Tile(_M):
+    """One separate scintillator body (checkpoint 19). `position` is the centre [x, y, z] in mm."""
+    size: List[Pos] = Field(min_length=3, max_length=3)
+    position: List[float] = Field(min_length=3, max_length=3)
+    material: str = "polystyrene_ppo_popop"
+
+
+class Barrier(_M):
+    """An independent barrier box of any size and position (centre [x, y, z]); it may extend past the tiles.
+    Its optics are the `surfaces.barrier` preset."""
+    size: List[Pos] = Field(min_length=3, max_length=3)
+    position: List[float] = Field(min_length=3, max_length=3)
+    material: str = "ptfe"
+
+
+class Mount(_M):
+    """Where one SiPM sits: which tile (index into `tiles`, 0 for a `slab`) and which face of it."""
+    tile: int = Field(0, ge=0)
+    face: Face = "top"
+
+
 class Segmentation(_M):
     nx: int = Field(1, ge=1)
     ny: int = Field(1, ge=1)
@@ -56,12 +88,15 @@ class Pad(_M):
 
 
 class PadItem(_M):
-    """One coupling pad. Centre either given as `position` [x, y] or taken from SiPM number `at_sipm` (then it
-    follows `sipm.positions`, so changing the SiPM spacing moves it). z runs from 0 (slab top) to size[2]."""
+    """One coupling pad on a tile face. Centre either given as `position` (in-face coordinates, [x, y] on top and
+    bottom) or taken from SiPM number `at_sipm` (then it follows `sipm.positions`, and that SiPM's tile and face).
+    `size` is [u, v, thickness]: the pad grows outwards from the face by size[2] (on the top face of a slab: z 0..size[2])."""
     size: List[Pos] = Field(min_length=3, max_length=3)
     position: List[float] | None = None
     at_sipm: int | None = Field(None, ge=0)
     material: str = "silicone"
+    tile: int | None = Field(None, ge=0)  # default 0 (or the SiPM's, with at_sipm)
+    face: Face | None = None  # default top (or the SiPM's, with at_sipm)
 
     @model_validator(mode="after")
     def _where(self):
@@ -104,7 +139,8 @@ def sipm_model_path(name: str) -> Path:
 
 class SiPM(_M):
     size: List[Pos] = Field(min_length=3, max_length=3)
-    positions: List[List[float]] = Field(min_length=1)  # [x, y] of SiPM centre in the pad frame
+    positions: List[List[float]] = Field(min_length=1)  # SiPM centre on its face: [x, y] on top/bottom (see FACES)
+    mounts: List[Mount] | None = None  # tile and face of each SiPM; default: the top of tile 0
     # Optional: centre-to-centre distance along x. If `positions` is missing it is made from `count` SiPMs
     # centred on x = 0 with this spacing; if both are given they must agree.
     spacing: Pos | None = None
@@ -365,7 +401,9 @@ def divider_gap(a, b):
 
 
 class Config(_M):
-    slab: Slab
+    slab: Slab | None = None  # one slab (optionally segmented), top at z = 0; or `tiles`
+    tiles: List[Tile] | None = None  # several separate scintillator bodies, each with its own position
+    barriers: List[Barrier] = Field(default_factory=list)
     segmentation: Segmentation = Segmentation()
     pad: Pad | None = None  # one shared pad (older configs); use `pads` for several
     pads: List[PadItem] | None = None
@@ -378,21 +416,108 @@ class Config(_M):
     pictures: Pictures = Pictures()
     meshes: Meshes = Meshes()
 
+    @property
+    def n_segments(self) -> int:
+        return len(self.tiles) if self.tiles is not None else self.segmentation.nx * self.segmentation.ny
+
+    def tile_boxes(self) -> list:
+        """(lo, hi) of every scintillator body: the tiles, or the whole slab."""
+        if self.tiles is None:
+            sx, sy, sz = self.slab.size
+            return [((-sx / 2, -sy / 2, -sz), (sx / 2, sy / 2, 0.0))]
+        return [(tuple(c - s / 2 for c, s in zip(t.position, t.size)), tuple(c + s / 2 for c, s in zip(t.position, t.size)))
+                for t in self.tiles]
+
+    def bounds(self) -> tuple:
+        """(lo, hi) around all scintillator bodies."""
+        boxes = self.tile_boxes()
+        return (tuple(min(b[0][a] for b in boxes) for a in range(3)), tuple(max(b[1][a] for b in boxes) for a in range(3)))
+
+    def mounts(self) -> list:
+        """(tile, face) of each SiPM."""
+        if self.sipm.mounts is None:
+            return [(0, "top")] * len(self.sipm.positions)
+        return [(m.tile, m.face) for m in self.sipm.mounts]
+
+    def on_slab_top(self) -> bool:
+        """True for the original layout: one slab with every pad and SiPM on its top face."""
+        return (self.tiles is None and len(self.mounts()) == len(self.sipm.positions)
+                and all(m == (0, "top") for m in self.mounts())
+                and all(q.tile in (None, 0) and q.face in (None, "top") for q in self.pads or []))
+
     def resolved_pads(self) -> list:
-        """Pads as dicts {name, size, center [x, y], material}. A legacy shared pad is one pad centred on x = y = 0;
+        """Pads as dicts {name, size, center (in-face), material, tile, face}. A legacy shared pad is one pad centred on x = y = 0;
         legacy `per_sipm` gives one pad per SiPM with the SiPM footprint and thickness pad.size[2]."""
         pos = [list(q) for q in self.sipm.positions]
         if self.pads is None:
             pz = self.pad.size[2]
             if self.pad.per_sipm:
                 return [{"name": f"Pad_{k}", "size": [self.sipm.size[0], self.sipm.size[1], pz], "center": q,
-                         "material": self.pad.material} for k, q in enumerate(pos)]
-            return [{"name": "Pad", "size": list(self.pad.size), "center": [0.0, 0.0], "material": self.pad.material}]
+                         "material": self.pad.material, "tile": 0, "face": "top"} for k, q in enumerate(pos)]
+            return [{"name": "Pad", "size": list(self.pad.size), "center": [0.0, 0.0], "material": self.pad.material,
+                     "tile": 0, "face": "top"}]
         out = []
         for i, q in enumerate(self.pads):
-            c = list(q.position) if q.position is not None else (pos[q.at_sipm] if q.at_sipm < len(pos) else None)
-            out.append({"name": f"Pad_{i}", "size": list(q.size), "center": c, "material": q.material})
+            tile, face = q.tile, q.face
+            if q.position is not None:
+                c = list(q.position)
+            elif q.at_sipm < len(pos):
+                c = pos[q.at_sipm]
+                mt, mf = self.mounts()[q.at_sipm]
+                tile, face = mt if tile is None else tile, mf if face is None else face
+            else:
+                c = None
+            out.append({"name": f"Pad_{i}", "size": list(q.size), "center": c, "material": q.material,
+                        "tile": 0 if tile is None else tile, "face": face or "top"})
         return out
+
+    def _face_checks(self) -> list:
+        """Pads and SiPMs on arbitrary tile faces: each pad fits its face, each SiPM sits on one pad of its own face."""
+        errs = []
+        if self.pads is None:
+            return ["config: with `tiles` or SiPMs off the slab top, give `pads` (a list), not the shared `pad`"]
+        if self.dividers:
+            errs.append("dividers: only for pads on the top of a slab; use `barriers` instead")
+        for i, q in enumerate(self.sipm.positions):
+            if len(q) != 2:
+                errs.append(f"sipm.positions[{i}]={q}: expected two in-face coordinates")
+        if self.sipm.mounts is not None and len(self.sipm.mounts) != len(self.sipm.positions):
+            errs.append(f"sipm.mounts: {len(self.sipm.mounts)} entries for {len(self.sipm.positions)} SiPM(s)")
+        elif self.tiles is not None and self.sipm.mounts is None:
+            errs.append("sipm.mounts: required with `tiles` (one {tile, face} per SiPM)")
+        if errs:
+            return errs
+        boxes = self.tile_boxes()
+        for i, (t, _) in enumerate(self.mounts()):
+            if t >= len(boxes):
+                errs.append(f"sipm.mounts[{i}].tile={t}: there are {len(boxes)} tile(s)")
+        if errs:
+            return errs
+        pads = self.resolved_pads()
+        for i, q in enumerate(pads):
+            if q["center"] is None:
+                errs.append(f"pads[{i}].at_sipm={self.pads[i].at_sipm}: only {len(self.sipm.positions)} SiPM(s)")
+                continue
+            if q["tile"] >= len(boxes):
+                errs.append(f"pads[{i}].tile={q['tile']}: there are {len(boxes)} tile(s)")
+                continue
+            src = self.pads[i]
+            if src.at_sipm is not None and (q["tile"], q["face"]) != self.mounts()[src.at_sipm]:
+                errs.append(f"pads[{i}]: tile/face differ from those of SiPM {src.at_sipm} it follows")
+            lo, hi = boxes[q["tile"]]
+            axes = face_axes(q["face"])
+            if any(q["center"][k] - q["size"][k] / 2 < lo[a] - 1e-6 or q["center"][k] + q["size"][k] / 2 > hi[a] + 1e-6
+                   for k, a in enumerate(axes)):
+                errs.append(f"pads[{i}] {q['size'][:2]} at {q['center']} does not fit on the {q['face']} face of tile {q['tile']}")
+        if errs:
+            return errs
+        for i, (p, m) in enumerate(zip(self.sipm.positions, self.mounts())):
+            hosts = [q for q in pads if (q["tile"], q["face"]) == m and all(
+                abs(p[k] - q["center"][k]) + self.sipm.size[k] / 2 <= q["size"][k] / 2 + 1e-6 for k in (0, 1))]
+            if len(hosts) != 1:
+                errs.append(f"sipm.positions[{i}]={p}: SiPM {self.sipm.size[:2]} is not fully on a single pad on the "
+                            f"{m[1]} face of tile {m[0]}")
+        return errs
 
     def _pad_checks(self, lx: float, ly: float) -> list:
         errs = []
@@ -452,8 +577,19 @@ class Config(_M):
     @model_validator(mode="after")
     def _cross_checks(self):
         errs = []
-        for field, name in [
-            ("slab.material", self.slab.material),
+        if (self.slab is None) == (self.tiles is None):
+            raise ValueError("config: give exactly one of `slab` (one slab) or `tiles` (separate scintillator bodies)")
+        if self.tiles is not None:
+            if not self.tiles:
+                raise ValueError("tiles: at least one tile is needed")
+            if self.segmentation != Segmentation():
+                raise ValueError("segmentation: only for a `slab`; with `tiles`, list the tiles and `barriers`")
+            if "slab" in self.meshes.replace or "barriers" in self.meshes.replace:
+                raise ValueError("meshes.replace: 'slab' and 'barriers' cannot be replaced with `tiles`")
+        scint = [("slab.material", self.slab.material)] if self.slab else [
+            (f"tiles[{i}].material", t.material) for i, t in enumerate(self.tiles)]
+        scint += [(f"barriers[{i}].material", b.material) for i, b in enumerate(self.barriers)]
+        for field, name in scint + [
             ("sipm.material", self.sipm.material),
             ("coupling.material", self.coupling.material),
             ("segmentation.barrier_material", self.segmentation.barrier_material),
@@ -476,6 +612,12 @@ class Config(_M):
             if not surface_path(name).is_file():
                 known = sorted(p.stem for p in (DATA_DIR / "surfaces").glob("*.yaml"))
                 errs.append(f"{field}: unknown surface preset '{name}' (known: {', '.join(known)})")
+        if not self.on_slab_top():
+            errs += self._face_checks()
+        if self.tiles is not None:
+            if errs:
+                raise ValueError("; ".join(errs))
+            return self
         s = self.segmentation
         lx, ly = self.slab.size[0], self.slab.size[1]
         gaps_x = (s.nx - 1) * (s.barrier_thickness + 2 * s.gap)
@@ -484,7 +626,8 @@ class Config(_M):
             errs.append(f"segmentation: nx={s.nx} with barriers/gaps ({gaps_x} mm) leaves no room in slab.size[0]={lx}")
         if ly - gaps_y <= 0:
             errs.append(f"segmentation: ny={s.ny} with barriers/gaps ({gaps_y} mm) leaves no room in slab.size[1]={ly}")
-        errs += self._pad_checks(lx, ly)
+        if self.on_slab_top():
+            errs += self._pad_checks(lx, ly)
         if errs:
             raise ValueError("; ".join(errs))
         return self

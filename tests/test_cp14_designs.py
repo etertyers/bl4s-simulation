@@ -26,8 +26,8 @@ def refused(d, *needles):
         assert n in str(e.value), str(e.value)
 
 
-def test_five_designs_load_without_overlaps():
-    assert len(DESIGNS) == 5
+def test_all_designs_load_without_overlaps():
+    assert len(DESIGNS) == 6
     for f in DESIGNS:
         assert find_overlaps(build_geometry(load_config(f))["volumes"]) == [], f
 
@@ -151,7 +151,7 @@ def test_gui_design_dropdown_loads_each_design_and_stays_editable():
     at = AppTest.from_file(str(ROOT / "bl4s/gui/app.py"), default_timeout=60).run()
     assert not at.exception
     designs = list(at.selectbox(key="design").options)
-    assert designs[1:] == ["A: shared pad", "B: air gap", "C: opaque divider", "D: segmented", "E: wide spacing"]
+    assert designs[1:] == ["A: shared pad", "B: air gap", "C: opaque divider", "D: segmented", "E: wide spacing", "F: two tiles"]
     at.selectbox(key="design").select("E: wide spacing").run()
     assert not at.exception
     assert at.session_state["s_sipm_spacing"] == 12 and at.session_state["s_nx"] == 2

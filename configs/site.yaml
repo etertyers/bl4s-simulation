@@ -1,8 +1,8 @@
 # Grid for the static showcase site (python -m bl4s build-site configs/site.yaml). Units: mm, MeV.
-# 5 designs x 3 barrier presets x 2 coupling media x 2 sources = 60 combinations. The barrier preset only exists in the
-# segmented designs (D, E): A-C share one run for all three barriers, so about 36 simulations are needed.
+# 6 designs x 3 barrier presets x 2 coupling media x 2 sources = 72 combinations. The barrier preset only exists in the
+# designs with a barrier (D, E, F): A-C share one run for all three barriers, so about 48 simulations are needed.
 title: "BL4S scintillator crosstalk explorer"
-designs: [A, B, C, D, E]
+designs: [A, B, C, D, E, F]
 barriers: [ptfe, esr, absorber]     # presets in data/surfaces/
 couplings: [grease, air]            # keys of data/coupling_media.yaml
 sources: [cosmic, beam]

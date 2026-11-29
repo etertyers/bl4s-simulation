@@ -111,6 +111,10 @@ def parse_fs(text):
 def test_featurescript_has_every_part_with_the_config_dimensions(tmp_path):
     for path in all_configs(tmp_path):
         cfg = load_config(path)
+        if cfg.tiles is not None:  # separate tiles: export-step only, refused loudly
+            with pytest.raises(ConfigError, match="only for one slab"):
+                fs.export_featurescript(cfg, path.stem, tmp_path / "t.fs")
+            continue
         out = fs.export_featurescript(cfg, path.stem, tmp_path / (path.stem + ".fs"))
         text = out.read_text()
         defaults, env, parts = parse_fs(text)

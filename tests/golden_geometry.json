@@ -1,0 +1,12 @@
+{
+ "configs/baseline.yaml": "9655853310696f2fb54d5dab0c589101c95f9d2e",
+ "configs/baseline_mesh.yaml": "3f46a844c7262e19b5c0396fd84554ea83b04936",
+ "configs/cosmic.yaml": "a3451c3c0d250f487b7a12a2282d1522a5820bdd",
+ "configs/seg2x1.yaml": "4abc115e83cf1d8b836e9d25c78f00b8b9d0ce6b",
+ "configs/sr90.yaml": "47e844976284d1a1f14874af8cb24e4e20fec1e7",
+ "configs/designs/design_a_shared_pad.yaml": "9655853310696f2fb54d5dab0c589101c95f9d2e",
+ "configs/designs/design_b_air_gap.yaml": "254621239cfc8886bfd852d9a152c1f615c61ca9",
+ "configs/designs/design_c_opaque_divider.yaml": "cfcb8c0bd9f7f19e6ee4240396c2b8cc43a67571",
+ "configs/designs/design_d_segmented.yaml": "9ba169e44a2652e1a3d719202aadb05f17e591a1",
+ "configs/designs/design_e_wide_spacing.yaml": "7e1e5eaf7efb2f412623153dc763aa484eb1f4bb"
+}
