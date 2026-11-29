@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<meta name="description" content="Precomputed Geant4 simulation of optical crosstalk in a homemade plastic scintillator tile (SAGE team, CERN Beamline for Schools).">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.plot.ly/plotly-{{PLOTLY_VERSION}}.min.js" charset="utf-8"></script>
+</head>
+<body data-state="loading">
+<header>
+  <h1>{{TITLE}}</h1>
+  <p class="sub">Geant4 simulation of a homemade plastic scintillator tile with two SiPMs, by the SAGE team for CERN Beamline for Schools. Every number on this page was precomputed; nothing runs in your browser except the display.</p>
+  <p class="warn" role="note"><strong>Provisional.</strong> The optical constants (reflectivities, absorption lengths, refractive indices of the pad and coupling media, SiPM parameters) are datasheet or textbook values, not measurements of our materials. Treat the numbers as a ranking aid until bench measurements replace them.</p>
+</header>
+
+<main>
+<section class="controls" aria-label="Choose a configuration">
+  <label>Design <select id="sel-design"></select></label>
+  <label>Barrier <select id="sel-barrier"></select></label>
+  <label>Coupling <select id="sel-coupling"></select></label>
+  <label>Source <select id="sel-source"></select></label>
+  <p id="design-desc" class="hint"></p>
+  <p id="barrier-note" class="hint" hidden></p>
+</section>
+
+<div id="error" class="error" hidden></div>
+
+<section class="card" id="view-card">
+  <h2>3D view <span id="view-title" class="subtitle"></span></h2>
+  <div class="toolbar">
+    <label>Event <select id="sel-event"></select></label>
+    <span id="event-info" class="hint"></span>
+  </div>
+  <div id="layers" class="layers" role="group" aria-label="Layers"></div>
+  <div id="view3d" class="plot tall" aria-label="Rotatable 3D view of the tile and one event"></div>
+  <p class="hint">Drag to rotate, scroll or pinch to zoom. Photon paths are an evenly spaced sample of the recorded photons, coloured by what happened to them.</p>
+</section>
+
+<div class="grid2">
+  <section class="card" id="xt-card">
+    <h2>Crosstalk <span class="subtitle">signal in the wrong detector</span></h2>
+    <div id="xt-plot" class="plot"></div>
+    <label class="inline"><input type="checkbox" id="log-y"> log scale</label>
+    <div id="xt-table" class="tablewrap"></div>
+  </section>
+  <section class="card" id="ly-card">
+    <h2>Light yield</h2>
+    <p class="big" id="ly-big">-</p>
+    <p class="hint" id="ly-detail"></p>
+    <h2>Pulse heights</h2>
+    <div id="ph-plot" class="plot"></div>
+    <p class="hint" id="ph-detail"></p>
+  </section>
+</div>
+
+<section class="card" id="cmp-card">
+  <h2>Design comparison <span class="subtitle" id="cmp-sub"></span></h2>
+  <div class="tablewrap"><table id="cmp-table"></table></div>
+  <p class="hint">Same barrier, coupling and source as selected above. Crosstalk = photoelectrons in the other SiPM per photoelectron in the SiPM of the hit side, with its statistical uncertainty. Click a row to open that design.</p>
+</section>
+
+<section class="card about" id="about">
+  <h2>About</h2>
+  <h3>BL4S</h3>
+  <p>CERN <a href="https://home.cern/science/accelerators/beamline-schools">Beamline for Schools</a> (BL4S) is a yearly competition in which teams of high-school students propose and run an experiment at a CERN beamline. Our experiment needs a plastic scintillator tile read out by two SiPMs, built by hand.</p>
+  <h3>What is crosstalk?</h3>
+  <p>A particle crossing the tile makes flashes of light. The detector on one side should only see its own light. <em>Crosstalk</em> is the share of that signal that shows up in the <em>other</em> detector. We split it into:</p>
+  <ul>
+    <li><strong>Optical leakage</strong>: light made under one detector that travels through the pad or the scintillator and reaches the other one.</li>
+    <li><strong>Particle leakage</strong>: the particle itself, or a secondary, crosses into the other segment and makes light there.</li>
+    <li><strong>SiPM-internal</strong>: the SiPM's own crosstalk, afterpulses and dark counts.</li>
+    <li><strong>Total</strong>: the sum, with a statistical uncertainty from the number of simulated events.</li>
+  </ul>
+  <p>Designs A-C use one unsegmented slab, so for them the crosstalk is the share of the hit side's light that the other SiPM sees. Designs D and E split the slab by a barrier and put an opaque divider between the pads.</p>
+  <h3>How it was made</h3>
+  <p>A Geant4 simulation tracks scintillation light photon by photon from the particle to each SiPM, then a SiPM model turns photons into photoelectrons. This site shows a grid of precomputed runs, three example events per run, and the numbers and spectra of all simulated events. Beam runs hit the tile at one fixed point; cosmic runs use a sea-level muon spectrum and angular distribution.</p>
+  <p class="hint" id="provenance"></p>
+</section>
+</main>
+<footer><p>SAGE team, BL4S. Simulation and site source are in the project repository.</p></footer>
+<script src="app.js"></script>
+</body>
+</html>

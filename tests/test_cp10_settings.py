@@ -8,7 +8,7 @@ from bl4s.gui import settings as S
 
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / "bl4s" / "gui" / "app.py"
-CONFIGS = sorted((REPO / "configs").glob("*.yaml")) + sorted((REPO / "configs" / "designs").glob("*.yaml"))
+CONFIGS = [p for p in sorted((REPO / "configs").glob("*.yaml")) if p.name != "site.yaml"] +sorted((REPO / "configs" / "designs").glob("*.yaml"))
 
 
 @pytest.mark.parametrize("path", CONFIGS, ids=lambda p: p.name)

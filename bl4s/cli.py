@@ -40,6 +40,11 @@ def build_parser() -> argparse.ArgumentParser:
     ds.add_argument("--beam-events", type=int, default=150, help="events per grid position (default 150)")
     ds.add_argument("--cosmic-events", type=int, default=3000, help="cosmic events per design (default 3000)")
     ds.add_argument("--analyse-only", action="store_true", help="rebuild ranking and plots from docs/plots/designs/runs.csv")
+    bs = sub.add_parser("build-site", help="Build the static showcase site (precomputed grid) for Cloudflare Pages")
+    bs.add_argument("target", help="site config (configs/site.yaml)")
+    bs.add_argument("-o", "--output", help="output directory (default site/)")
+    bs.add_argument("--dry-run", action="store_true", help="print the combinations and the runtime estimate, run nothing")
+    bs.add_argument("--force", action="store_true", help="ignore cached runs and simulate everything again")
     g = sub.add_parser("gui", help="Open the interactive browser app")
     g.add_argument("--port", type=int, default=8501)
     g.add_argument("--headless", action="store_true", help="do not open a browser window")
@@ -112,6 +117,11 @@ def main(argv=None) -> int:
             rk = D.save_ranking(runs)
             D.make_plots(runs, rk)
             print(rk[["rank", "design", "X_optical", "X_particle", "X_sipm", "X_total", "pe_per_MeV", "uniformity"]].round(3).to_string(index=False))
+            return 0
+        if args.command == "build-site":
+            from bl4s.site import build_site
+
+            build_site(args.target, out_dir=args.output, force=args.force, dry_run=args.dry_run)
             return 0
         if args.command == "pictures":
             from pathlib import Path
