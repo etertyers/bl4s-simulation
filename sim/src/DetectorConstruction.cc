@@ -102,7 +102,7 @@ G4VPhysicalVolume* DetectorConstruction::Construct() {
     auto* worldS = new G4Box("World", wh[0].get<double>() * mm, wh[1].get<double>() * mm, wh[2].get<double>() * mm);
     auto* worldL = new G4LogicalVolume(worldS, mats.at(geo["world"]["material"].get<std::string>()), "World");
     auto* worldP = new G4PVPlacement(nullptr, {}, worldL, "World", nullptr, false, 0, false);
-    std::vector<G4VPhysicalVolume*> placed, segments, barriers, dividers, optical;
+    std::vector<G4VPhysicalVolume*> placed, segments, barriers, allFaceBarriers, dividers, optical;
     std::map<G4VPhysicalVolume*, std::string> dividerSurface;
     for (auto& v : geo.at("volumes")) {
       std::string name = v["name"];
@@ -127,6 +127,7 @@ G4VPhysicalVolume* DetectorConstruction::Construct() {
       placed.push_back(pv);
       if (kind == "segment") segments.push_back(pv);
       if (kind == "barrier") barriers.push_back(pv);
+      if (kind == "barrier" && v.value("all_faces", false)) allFaceBarriers.push_back(pv);
       if (kind == "pad" || kind == "coupling" || kind == "sipm") optical.push_back(pv);
       if (kind == "divider") {
         dividers.push_back(pv);
@@ -152,6 +153,13 @@ G4VPhysicalVolume* DetectorConstruction::Construct() {
     for (auto* bar : barriers) {
       new G4LogicalBorderSurface("barrier_world_" + bar->GetName(), worldP, bar, barrierSurf);
       ++nsurf;
+    }
+    // Independent barrier boxes may reach the pads and SiPMs (e.g. below the tiles): same preset from those parts.
+    for (auto* bar : allFaceBarriers) {
+      for (auto* o : optical) {
+        new G4LogicalBorderSurface("barrier_" + o->GetName() + "_" + bar->GetName(), o, bar, barrierSurf);
+        ++nsurf;
+      }
     }
     // Divider walls between pads (reflective or opaque presets): every optical part that can touch a wall gets a
     // surface towards it, as do the air around it and the segments under it.

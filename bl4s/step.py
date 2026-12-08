@@ -1,8 +1,12 @@
 """STEP <-> config round trip with Onshape (checkpoint 15), using gmsh's OpenCASCADE reader (conda-forge `python-gmsh`).
 
 import: read every solid of a STEP file (units converted to mm by OpenCASCADE from the units the file declares: Onshape
-files are in metres), give each part a role by name, and build a config from the part boxes. Parts must be boxes
-(checked by volume): curved parts go through the STL route (docs/onshape_export.md).
+files are in metres; assembly instance transforms are applied by the reader), give each part a role by name, and build
+a config from the part boxes. Parts must be boxes (checked by volume): curved parts go through the STL route
+(docs/onshape_export.md). Electronics, wires and the casing are skipped (role `ignore`).
+
+Two layouts come out: one `slab` (optionally segmented) with everything on its top face, or (checkpoint 19) separate
+`tiles` with independent `barriers` and pads/SiPMs on any tile face.
 export: write a config's boxes as one STEP file, one named part each, for importing into Onshape.
 """
 from __future__ import annotations
@@ -18,11 +22,16 @@ from pathlib import Path
 
 import yaml
 
-from bl4s.config import DATA_DIR, ConfigError, divider_gap, material_path, parse_config, surface_path
+from bl4s.config import (DATA_DIR, FACES, REPO, ConfigError, divider_gap, face_axes, material_path, parse_config,
+                         surface_path)
 
 ROLES = ("scintillator", "pad", "sipm", "barrier", "reflector", "coupling", "ignore")
 # First match wins (case-insensitive search in the part name). Anything else needs an entry in the mapping YAML.
+# The first rule skips the readout electronics, wiring and casing of a full assembly.
+CASE_PARTS = ("walls", "bottom")  # casing parts that --include-case brings in as passive PLA meshes
 DEFAULT_RULES = [
+    (r"\b(esp32|pcb|wroom|wires?|cable|header|usb|uart|cp2102|regulator|button|led|connector|casing|case|enclosure|lid|"
+     r"screw)\b|^(walls|bottom)( #\d+)?$", "ignore"),
     (r"sipm|mppc|photodiode|pmt|photomultiplier", "sipm"),
     (r"coupl|grease|glue|adhesive|cement", "coupling"),
     (r"reflector|reflective|wrap|foil|tyvek|ptfe|esr|mirror", "reflector"),
@@ -36,10 +45,12 @@ DEFAULT_MATERIAL = {"scintillator": "polystyrene_ppo_popop", "pad": "silicone", 
 
 @dataclass
 class Part:
-    name: str
+    name: str  # unique within the file: duplicates get " #1", " #2", ...
     lo: tuple
     hi: tuple
     volume: float
+    base: str = ""  # the name in the file
+    tag: int = -1  # gmsh volume tag (stable for one file), used to mesh the part again
 
     @property
     def size(self):
@@ -82,11 +93,9 @@ def _gmsh():
     return gmsh
 
 
-def read_step(path) -> list:
-    """Solids of a STEP file as Parts in mm, in file order. Names are the STEP product names."""
-    path = Path(path)
-    if not path.is_file():
-        raise ConfigError(f"STEP file not found: {path}")
+@contextlib.contextmanager
+def _model(path: Path):
+    """gmsh with the STEP file loaded, in mm."""
     gmsh = _gmsh()
     gmsh.initialize()
     try:
@@ -99,17 +108,45 @@ def read_step(path) -> list:
                 gmsh.model.occ.synchronize()
         except Exception as e:
             raise ConfigError(f"{path}: cannot read STEP file ({e})") from None
+        yield gmsh
+    finally:
+        gmsh.finalize()
+
+
+def unique_names(names: list) -> list:
+    """Duplicate names become "name #1", "name #2", ... in order; unique names stay."""
+    count = {n: names.count(n) for n in names}
+    seen: dict = {}
+    out = []
+    for n in names:
+        if count[n] == 1:
+            out.append(n)
+            continue
+        seen[n] = seen.get(n, 0) + 1
+        out.append(f"{n} #{seen[n]}")
+    if len(set(out)) != len(out):
+        raise ConfigError(f"part names clash after numbering duplicates: {sorted(out)}; rename the parts in the CAD file")
+    return out
+
+
+def read_step(path) -> list:
+    """Solids of a STEP file as Parts in mm, in file order. Names are the STEP product names (of an assembly: the
+    instance's part, with its placement applied); duplicates are numbered."""
+    path = Path(path)
+    if not path.is_file():
+        raise ConfigError(f"STEP file not found: {path}")
+    with _model(path) as gmsh:
         parts = []
         for dim, tag in gmsh.model.getEntities(3):
             name = gmsh.model.getEntityName(dim, tag).split("/")[-1].strip() or f"part_{tag}"
             b = gmsh.model.getBoundingBox(dim, tag)
-            parts.append(Part(name, tuple(b[:3]), tuple(b[3:]), gmsh.model.occ.getMass(dim, tag)))
-    finally:
-        gmsh.finalize()
+            parts.append(Part(name, tuple(b[:3]), tuple(b[3:]), gmsh.model.occ.getMass(dim, tag), name, tag))
     if not parts:
         raise ConfigError(f"{path}: no solid bodies found")
     # gmsh grows bounding boxes by its tolerance (~1e-7 mm); round to 1 nm
-    return [Part(p.name, tuple(round(v, 6) for v in p.lo), tuple(round(v, 6) for v in p.hi), p.volume) for p in parts]
+    names = unique_names([p.name for p in parts])
+    return [Part(n, tuple(round(v, 6) for v in p.lo), tuple(round(v, 6) for v in p.hi), p.volume, p.base, p.tag)
+            for n, p in zip(names, parts)]
 
 
 # ---- roles -----------------------------------------------------------------------------------------------------
@@ -139,12 +176,12 @@ def load_mapping(path) -> dict:
 
 
 def assign_roles(parts: list, mapping: dict | None = None) -> list:
-    """[(Part, {role, material?, surface?})]. Mapping entries (exact name, then `re:` patterns) beat the default
-    name rules. A part with no match is an error that lists the names to map."""
+    """[(Part, {role, material?, surface?})]. Mapping entries (exact name, numbered or not, then `re:` patterns) beat
+    the default name rules. A part with no match is an error that lists the names to map."""
     mapping = mapping or {}
     out, unknown = [], []
     for p in parts:
-        spec = mapping.get(p.name)
+        spec = mapping.get(p.name) or mapping.get(p.base)
         if spec is None:
             spec = next((v for k, v in mapping.items() if k.startswith("re:") and re.search(k[3:], p.name, re.I)), None)
         if spec is None:
@@ -178,6 +215,34 @@ def _grid(intervals):
     return out
 
 
+def _require_boxes(by: dict, source_name: str, roles=None) -> None:
+    for role, items in by.items():
+        for p, _ in items:
+            if (roles is None or role in roles) and not p.is_box():
+                raise ConfigError(f"{source_name}: part '{p.name}' ({role}) is not a box (volume {p.volume:.4g} mm3, "
+                                  f"bounding box {p.size[0] * p.size[1] * p.size[2]:.4g} mm3). Only boxes are imported "
+                                  f"into a parametric config; export curved parts as STL (docs/onshape_export.md)")
+
+
+def _is_slab_layout(by: dict) -> bool:
+    """One slab (grid of segments) with every pad and SiPM on top and barriers filling it: the original config form.
+    Anything else (bottom or side pads, barriers reaching past the scintillator) is imported as separate tiles."""
+    scint = [p for p, _ in by["scintillator"]]
+    lo = [min(p.lo[a] for p in scint) for a in range(3)]
+    hi = [max(p.hi[a] for p in scint) for a in range(3)]
+    if any(p.lo[2] < hi[2] - EPS for p, _ in by["pad"] + by["sipm"]):
+        return False
+    for p, _ in by.get("barrier", []) + by.get("reflector", []):
+        if p.hi[2] > hi[2] + EPS:
+            if p.lo[2] < hi[2] - EPS:  # starts inside the slab and sticks out: not a divider
+                return False
+            continue
+        full = [abs(p.lo[a] - lo[a]) < EPS and abs(p.hi[a] - hi[a]) < EPS for a in range(3)]
+        if not (full[2] and (full[0] or full[1])):
+            return False
+    return True
+
+
 def parts_to_config(assigned: list, source_name: str = "STEP") -> tuple[dict, dict]:
     """(config dict, report). The frame is shifted so the scintillator is centred in x, y with its top at z = 0."""
     by = {}
@@ -187,12 +252,22 @@ def parts_to_config(assigned: list, source_name: str = "STEP") -> tuple[dict, di
     for role in ("scintillator", "pad", "sipm"):
         if not by.get(role):
             raise ConfigError(f"{source_name}: no part with role '{role}' (found roles: {sorted(by)})")
-    for role, items in by.items():
-        for p, _ in items:
-            if not p.is_box():
-                raise ConfigError(f"{source_name}: part '{p.name}' ({role}) is not a box (volume {p.volume:.4g} mm3, "
-                                  f"bounding box {p.size[0] * p.size[1] * p.size[2]:.4g} mm3). Only boxes are imported "
-                                  f"into a parametric config; export curved parts as STL (docs/onshape_export.md)")
+    names = [p.base or p.name for p, _ in assigned]
+    warnings = [f"{names.count(n)} parts are named '{n}': numbered '{n} #1' .. '{n} #{names.count(n)}'"
+                for n in dict.fromkeys(names) if names.count(n) > 1]
+    ignored = [p.name for p, spec in assigned if spec["role"] == "ignore"]
+    layout = _slab_config if _is_slab_layout(by) else _tiles_config
+    cfg, shift = layout(by, source_name, warnings)
+    cfg["source"] = {"type": "beam", "particle": "mu-", "momentum_MeV": 1000, "hit": [0.0, 0.0],
+                     "direction": [0, 0, -1], "start_z": 50}
+    cfg["run"] = {"events": 100, "threads": 4, "seed": 12345}
+    report = {"shift_mm": [round(v, 6) + 0.0 for v in shift], "parts": {p.name: spec["role"] for p, spec in assigned},
+              "ignored": ignored, "warnings": warnings}
+    return cfg, report
+
+
+def _slab_config(by: dict, source_name: str, warnings: list) -> tuple[dict, tuple]:
+    _require_boxes(by, source_name)
     scint = [p for p, _ in by["scintillator"]]
     lo = [min(p.lo[a] for p in scint) for a in range(3)]
     hi = [max(p.hi[a] for p in scint) for a in range(3)]
@@ -329,18 +404,178 @@ def parts_to_config(assigned: list, source_name: str = "STEP") -> tuple[dict, di
             del cfg["pad"]
         cfg["dividers"] = divs
     cfg.setdefault("surfaces", {"slab": "bare", "barrier": "ptfe"})
-    cfg["source"] = {"type": "beam", "particle": "mu-", "momentum_MeV": 1000, "hit": [0.0, 0.0],
-                     "direction": [0, 0, -1], "start_z": 50}
-    cfg["run"] = {"events": 100, "threads": 4, "seed": 12345}
-    report = {"shift_mm": [r(v) for v in shift], "parts": {p.name: spec["role"] for p, spec in assigned}}
-    return cfg, report
+    return cfg, shift
 
 
-def import_step(step_path, mapping_path=None) -> tuple[dict, dict]:
-    """STEP file -> (config dict, report). The config is validated before it is returned."""
+BARRIER_MIN_FILL = 0.95  # a barrier filling at least this share of its bounding box (rounded ends) is imported as that box
+
+
+def _inside(inner_lo, inner_hi, outer_lo, outer_hi, axes) -> bool:
+    return all(outer_lo[a] - EPS <= inner_lo[a] and inner_hi[a] <= outer_hi[a] + EPS for a in axes)
+
+
+def _faces_under(p_lo, p_hi, b_lo, b_hi) -> list:
+    """[(face, gap)] for every face of box b that box p stands on (p within the face, at or beyond its plane)."""
+    out = []
+    for face, (n, sign) in FACES.items():
+        gap = p_lo[n] - b_hi[n] if sign > 0 else b_lo[n] - p_hi[n]
+        if gap >= -EPS and _inside(p_lo, p_hi, b_lo, b_hi, face_axes(face)):
+            out.append((face, gap))
+    return out
+
+
+def _tiles_config(by: dict, source_name: str, warnings: list) -> tuple[dict, tuple]:
+    """Separate tiles, independent barrier boxes, pads and SiPMs on any tile face."""
+    _require_boxes(by, source_name, ("scintillator", "pad", "sipm", "coupling"))
+    r = lambda v: round(v, 4) + 0.0  # 0.1 um: drops the CAD kernel's noise; no -0.0 in the YAML
+    scint = sorted((p for p, _ in by["scintillator"]), key=lambda p: p.centre)
+    spec_of = {p.name: spec for items in by.values() for p, spec in items}
+    lo = [min(p.lo[a] for p in scint) for a in range(3)]
+    hi = [max(p.hi[a] for p in scint) for a in range(3)]
+    shift = ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, hi[2])
+    move = lambda p: Part(p.name, tuple(r(p.lo[a] - shift[a]) for a in range(3)),
+                          tuple(r(p.hi[a] - shift[a]) for a in range(3)), p.volume, p.base, p.tag)
+    # centres of snapped boxes can end in half a unit of the grid, so they keep one digit more
+    box = lambda p: {"size": [r(v) for v in p.size], "position": [round(v, 5) + 0.0 for v in p.centre]}
+    tiles = [move(p) for p in scint]
+    cfg: dict = {"tiles": [{**box(t), "material": spec_of[t.name].get("material", DEFAULT_MATERIAL["scintillator"])}
+                           for t in tiles]}
+    # --- barriers (any size, anywhere)
+    bars, surfaces = [], []
+    for p, spec in sorted(by.get("barrier", []) + by.get("reflector", []), key=lambda s: s[0].centre):
+        if not p.is_box():
+            fill = p.volume / (p.size[0] * p.size[1] * p.size[2])
+            if fill < BARRIER_MIN_FILL:
+                raise ConfigError(f"{source_name}: barrier '{p.name}' fills only {fill:.1%} of its bounding box; boxes "
+                                  f"only (export curved parts as STL, docs/onshape_export.md)")
+            warnings.append(f"barrier '{p.name}' is not a box (fills {fill:.2%} of its bounding box, e.g. rounded edges): "
+                            f"imported as the full {' x '.join(f'{v:g}' for v in p.size)} mm box")
+        bars.append({**box(move(p)), "material": spec.get("material", "ptfe")})
+        surfaces.append(spec.get("surface", "ptfe"))
+    if bars:
+        cfg["barriers"] = bars
+    if len(set(surfaces)) > 1:
+        raise ConfigError(f"{source_name}: barriers ask for different surface presets {sorted(set(surfaces))}; "
+                          f"the config has one (surfaces.barrier)")
+    # --- pads: each touches one tile face
+    pads = []
+    for p, spec in sorted(by["pad"], key=lambda s: s[0].centre):
+        q = move(p)
+        found = [(i, f) for i, t in enumerate(tiles) for f, gap in _faces_under(q.lo, q.hi, t.lo, t.hi) if abs(gap) <= EPS]
+        if len(found) != 1:
+            raise ConfigError(f"{source_name}: pad '{p.name}' does not lie on exactly one scintillator face "
+                              f"(it must touch the face and fit within it; found {len(found)})")
+        pads.append((q, found[0][0], found[0][1], spec.get("material", DEFAULT_MATERIAL["pad"])))
+    # --- SiPMs: each stands on one pad, on the pad's outer side
+    sips = []
+    for p, spec in sorted(by["sipm"], key=lambda s: s[0].centre):
+        q = move(p)
+        hosts = []
+        for pad, tile, face, _ in pads:
+            n, sign = FACES[face]
+            gap = q.lo[n] - pad.hi[n] if sign > 0 else pad.lo[n] - q.hi[n]
+            if gap >= -EPS and _inside(q.lo, q.hi, pad.lo, pad.hi, face_axes(face)):
+                hosts.append((gap, tile, face))
+        if len(hosts) != 1:
+            raise ConfigError(f"{source_name}: SiPM '{p.name}' is not fully on exactly one pad")
+        gap, tile, face = hosts[0]
+        sips.append((q, tile, face, max(gap, 0.0), spec.get("material", DEFAULT_MATERIAL["sipm"])))
+    in_face = lambda vals, face: [vals[a] for a in face_axes(face)]
+    thick = lambda q, face: q.size[FACES[face][0]]
+    ssize = [_uniform([in_face(s[0].size, s[2])[k] for s in sips], f"SiPM sizes (in-face axis {k})") for k in (0, 1)]
+    ssize.append(_uniform([thick(s[0], s[2]) for s in sips], "SiPM thicknesses"))
+    ct = _uniform([s[3] for s in sips], "gaps between pad and SiPM")
+    coup = by.get("coupling", [])
+    if coup:
+        for p, _ in coup:
+            if not any(abs(p.size[FACES[s[2]][0]] - ct) <= EPS and
+                       _inside(move(p).lo, move(p).hi, s[0].lo, s[0].hi, face_axes(s[2])) for s in sips):
+                raise ConfigError(f"{source_name}: coupling part '{p.name}' does not fill the {ct:g} mm gap under a SiPM")
+    elif ct > EPS:
+        raise ConfigError(f"{source_name}: SiPMs float {ct:.4g} mm off the pads: add a part with role 'coupling' or move them")
+    cfg["pads"] = [{"size": [r(v) for v in in_face(q.size, face)] + [r(thick(q, face))],
+                    "position": [r(v) for v in in_face(q.centre, face)], "tile": tile, "face": face, "material": mat}
+                   for q, tile, face, mat in pads]
+    cfg["sipm"] = {"size": [r(v) for v in ssize], "positions": [[r(v) for v in in_face(s[0].centre, s[2])] for s in sips],
+                   "mounts": [{"tile": s[1], "face": s[2]} for s in sips], "material": sips[0][4]}
+    cfg["coupling"] = {"thickness": r(ct), "index": 1.46, "absorption_length": 1000.0}
+    if coup:
+        cfg["coupling"]["material"] = coup[0][1].get("material", DEFAULT_MATERIAL["coupling"])
+    cfg["surfaces"] = {"slab": "bare", "barrier": surfaces[0] if surfaces else "ptfe"}
+    return cfg, shift
+
+
+# ---- casing as passive meshes ------------------------------------------------------------------------------------
+
+STL_MAX_EDGE_MM = 2.0  # longest triangle edge of the casing meshes
+
+
+def _write_part_stl(step_path: Path, tag: int, out: Path) -> None:
+    """Tessellate one solid of the STEP file (mm, file frame) into a binary STL."""
+    with _model(step_path) as gmsh, _quiet():
+        others = [e for e in gmsh.model.getEntities(3) if e[1] != tag]
+        gmsh.model.occ.remove(others, recursive=True)
+        gmsh.model.occ.synchronize()
+        # a size limit only: gmsh's curvature-based sizing does not finish on the rounded edges of the casing walls
+        gmsh.option.setNumber("Mesh.MeshSizeMax", STL_MAX_EDGE_MM)
+        gmsh.option.setNumber("Mesh.Binary", 1)
+        gmsh.model.mesh.generate(2)
+        gmsh.write(str(out))
+
+
+def _include_case(cfg: dict, report: dict, assigned: list, step_path: Path, stl_dir: Path) -> None:
+    """Walls and Bottom become passive PLA mesh parts. Barriers that are not true boxes become meshes too, so that
+    their real shape fits the slots in the walls."""
+    case = [p for p, spec in assigned if spec["role"] == "ignore" and (p.base or p.name).lower() in CASE_PARTS]
+    if not case:
+        raise ConfigError(f"--include-case: no part named {' or '.join(c.title() for c in CASE_PARTS)} in {step_path.name}")
+    offset = [-v + 0.0 for v in report["shift_mm"]]
+    stl_dir.mkdir(parents=True, exist_ok=True)
+    resolved = stl_dir.resolve()
+    meshes = []
+
+    def add(p, kind, material):
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", p.name).strip("_")
+        f = resolved / f"{safe}.stl"
+        _write_part_stl(step_path, p.tag, f)
+        rel = f.relative_to(REPO) if f.is_relative_to(REPO) else f
+        meshes.append({"name": safe, "file": str(rel), "kind": kind, "material": material, "offset": offset})
+
+    for p in case:
+        add(p, "other", "pla")
+        report["ignored"].remove(p.name)
+        report["parts"][p.name] = "case (passive PLA mesh)"
+    curved = sorted(((p, s) for p, s in assigned if s["role"] in ("barrier", "reflector") and not p.is_box()),
+                    key=lambda s: s[0].centre)
+    if curved and "barriers" in cfg:
+        boxes = {tuple(round(p.centre[a] - report["shift_mm"][a], 4) for a in range(3)): (p, s) for p, s in curved}
+        keep = []
+        for b in cfg["barriers"]:
+            hit = boxes.get(tuple(round(v, 4) + 0.0 for v in b["position"]))
+            if hit:
+                add(hit[0], "barrier", b["material"])
+                report["warnings"] = [w for w in report["warnings"] if not w.startswith(f"barrier '{hit[0].name}'")]
+                report["warnings"].append(f"barrier '{hit[0].name}' keeps its real shape as a mesh (it fits into the casing)")
+            else:
+                keep.append(b)
+        cfg["barriers"] = keep
+        if not keep:
+            del cfg["barriers"]
+    cfg["meshes"] = {"parts": meshes}
+    report["warnings"].append("casing parts are passive PLA without optical properties: light that reaches them is absorbed")
+
+
+def import_step(step_path, mapping_path=None, include_case: bool = False, stl_dir=None) -> tuple[dict, dict]:
+    """STEP file -> (config dict, report). The config is validated before it is returned. include_case also writes the
+    casing STL files into `stl_dir` (default cad/stl/<step name>/)."""
+    step_path = Path(step_path)
     mapping = load_mapping(mapping_path) if mapping_path else None
     parts = read_step(step_path)
-    cfg, report = parts_to_config(assign_roles(parts, mapping), Path(step_path).name)
+    assigned = assign_roles(parts, mapping)
+    cfg, report = parts_to_config(assigned, step_path.name)
+    if include_case:
+        _include_case(cfg, report, assigned, step_path,
+                      Path(stl_dir) if stl_dir else REPO / "cad" / "stl" / step_path.stem)
     parse_config(cfg)  # fail loudly here, not at the first run
     return cfg, report
 

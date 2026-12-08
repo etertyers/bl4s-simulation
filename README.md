@@ -123,6 +123,29 @@ SiPM size and positions, coupling, dividers) is a feature parameter whose defaul
 divider counts are fixed at export time. The generated corner expressions are evaluated in a test and compared with
 the simulation geometry for every config and design. `-o` sets the output file, `--force` overwrites.
 
+## Separate tiles and design F (checkpoint 19)
+```
+python -m bl4s import-step cad/design-v3/Full_Assembly.step -o configs/my_tiles.yaml    # lists ignored parts and warnings
+python -m bl4s run configs/designs/F.yaml
+```
+Instead of one `slab`, a config can list `tiles` (each `size` and centre `position`) and independent `barriers` (any box,
+optics from `surfaces.barrier`). Every pad has a `tile` and a `face` (`top`, `bottom`, `x-`, `x+`, `y-`, `y+`), and
+`sipm.mounts` gives the same for each SiPM. Positions on a face are the two other global axes in x, y, z order, and a
+size is `[u, v, thickness]`:
+```yaml
+tiles:
+  - {size: [50, 50, 10], position: [-27, 0, -5]}
+  - {size: [50, 50, 10], position: [27, 0, -5]}
+barriers:
+  - {size: [3.6, 62.6, 20], position: [0, 0, -10]}
+pads:
+  - {size: [8, 8, 1], position: [-6, 0], tile: 0, face: bottom}
+  - {size: [8, 8, 1], position: [6, 0], tile: 1, face: bottom}
+sipm: {size: [7.13, 7.13, 0.7], positions: [[-6, 0], [6, 0]], mounts: [{tile: 0, face: bottom}, {tile: 1, face: bottom}]}
+```
+`dividers`, `segmentation`, the shared `pad` and `export-featurescript` are for the single-slab layout only. The importer
+options (`ignore` role, duplicate names, `--include-case`) are in `docs/onshape_export.md`.
+
 ## Interactive GUI (checkpoints 9-13)
 
 ```
@@ -175,7 +198,7 @@ New config option used by the GUI tests: `pad.per_sipm: true` gives each SiPM it
 
 ## Static showcase site (checkpoint 18)
 
-A self-contained site with precomputed results: plain HTML/JS, Plotly.js from a pinned CDN version (`PLOTLY_VERSION` in `bl4s/site.py`), no server and no Python in the browser. The grid is `configs/site.yaml`: designs A-E x barrier preset x coupling medium x source (cosmic, beam), 60 combinations by default (about 36 distinct simulations, because the barrier preset changes nothing in the unsegmented designs A-C). Per combination it stores geometry, 3 example events (charged tracks plus a capped sample of photon paths coloured by fate), the crosstalk breakdown with errors, light yield and pulse-height spectra as small JSON files under `site/data/<run key>/`.
+A self-contained site with precomputed results: plain HTML/JS, Plotly.js from a pinned CDN version (`PLOTLY_VERSION` in `bl4s/site.py`), no server and no Python in the browser. The grid is `configs/site.yaml`: designs A-F x barrier preset x coupling medium x source (cosmic, beam), 72 combinations by default (about 48 distinct simulations, because the barrier preset changes nothing in the unsegmented designs A-C). Per combination it stores geometry, 3 example events (charged tracks plus a capped sample of photon paths coloured by fate), the crosstalk breakdown with errors, light yield and pulse-height spectra as small JSON files under `site/data/<run key>/`.
 
 **Build** (needs `build/bl4s_sim`; prints the combinations and a runtime estimate first):
 ```

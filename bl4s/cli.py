@@ -26,6 +26,8 @@ def build_parser() -> argparse.ArgumentParser:
     ist = sub.add_parser("import-step", help="Generate a config from a STEP file (Onshape export; parts mapped to roles by name)")
     ist.add_argument("target", help="STEP file, e.g. cad/Scintillator_Pad_SiPM.step")
     ist.add_argument("--mapping", help="YAML mapping part names to roles (see docs/onshape_export.md)")
+    ist.add_argument("--include-case", action="store_true",
+                     help="also import the casing parts Walls and Bottom as passive PLA meshes (STL in cad/stl/<name>/)")
     ist.add_argument("-o", "--output", help="config to write (default configs/<step name>.yaml)")
     ist.add_argument("--force", action="store_true", help="overwrite an existing output file")
     est = sub.add_parser("export-step", help="Write a config's parts as a STEP file to import into Onshape")
@@ -36,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     efs.add_argument("target", help="config file")
     efs.add_argument("-o", "--output", help="FeatureScript file to write (default cad/<config name>.fs)")
     efs.add_argument("--force", action="store_true", help="overwrite an existing output file")
-    ds = sub.add_parser("design-study", help="Run designs A-E (beam grid + cosmic muons) and write the ranking and plots")
+    ds = sub.add_parser("design-study", help="Run designs A-F (beam grid + cosmic muons) and write the ranking and plots")
     ds.add_argument("--beam-events", type=int, default=150, help="events per grid position (default 150)")
     ds.add_argument("--cosmic-events", type=int, default=3000, help="cosmic events per design (default 3000)")
     ds.add_argument("--analyse-only", action="store_true", help="rebuild ranking and plots from docs/plots/designs/runs.csv")
@@ -88,11 +90,20 @@ def main(argv=None) -> int:
             if out.exists() and not args.force:
                 raise ConfigError(f"{out} already exists (use --force to overwrite)")
             if args.command == "import-step":
-                cfg, rep = st.import_step(src, args.mapping)
+                cfg, rep = st.import_step(src, args.mapping, include_case=args.include_case,
+                                          stl_dir=REPO / "cad" / "stl" / out.stem)
                 st.write_config_yaml(cfg, out, f"# Imported from {src.name} by `bl4s import-step`. Units: mm, MeV.\n"
                                                f"# Frame shifted by {rep['shift_mm']} mm so the scintillator is centred with its top at z = 0.\n"
-                                               f"# Parts: {rep['parts']}\n# Materials, surfaces, source and run are defaults: edit them.\n")
-                print(f"{out}: roles {rep['parts']}, frame shift {rep['shift_mm']} mm")
+                                               f"# Parts: { {k: v for k, v in rep['parts'].items() if v != 'ignore'} }\n"
+                                               + (f"# Ignored: {', '.join(rep['ignored'])}\n" if rep["ignored"] else "")
+                                               + "".join(f"# Warning: {w}\n" for w in rep["warnings"])
+                                               + "# Materials, surfaces, source and run are defaults: edit them.\n")
+                for w in rep["warnings"]:
+                    print(f"warning: {w}", file=sys.stderr)
+                roles = {k: v for k, v in rep["parts"].items() if v != "ignore"}
+                print(f"{out}: roles {roles}, frame shift {rep['shift_mm']} mm")
+                if rep["ignored"]:
+                    print(f"ignored {len(rep['ignored'])} part(s): {', '.join(rep['ignored'])}")
             else:
                 print(st.export_step(load_config(src), out))
             return 0

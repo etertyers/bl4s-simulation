@@ -39,24 +39,32 @@ def _state() -> dict:
 
 
 def _pick_figure(cfg_dict: dict) -> go.Figure:
-    sx, sy, _ = cfg_dict["slab"]["size"]
+    if cfg_dict.get("tiles"):  # (x0, x1, y0, y1) of each scintillator body
+        rects = [(t["position"][0] - t["size"][0] / 2, t["position"][0] + t["size"][0] / 2,
+                  t["position"][1] - t["size"][1] / 2, t["position"][1] + t["size"][1] / 2) for t in cfg_dict["tiles"]]
+    else:
+        sx, sy = cfg_dict["slab"]["size"][:2]
+        rects = [(-sx / 2, sx / 2, -sy / 2, sy / 2)]
+    sx = 2 * max(max(-r[0], r[1]) for r in rects)  # the picture and click grid cover all bodies, centred on 0
+    sy = 2 * max(max(-r[2], r[3]) for r in rects)
     xs, ys = S.pick_grid((sx, sy), 1.0)
     fig = go.Figure(go.Scatter(x=xs, y=ys, mode="markers", marker=dict(size=4, color="rgba(76,155,232,0.35)"),
                                hovertemplate="x=%{x:.1f} y=%{y:.1f}<extra></extra>"))
-    fig.add_shape(type="rect", x0=-sx / 2, x1=sx / 2, y0=-sy / 2, y1=sy / 2, line=dict(color="#4c9be8"))
+    for x0, x1, y0, y1 in rects:
+        fig.add_shape(type="rect", x0=x0, x1=x1, y0=y0, y1=y1, line=dict(color="#4c9be8"))
     try:  # pads and dividers as built (a half-edited config may not validate; then only the slab is drawn)
         from bl4s.config import parse_config
         from bl4s.geometry import build_geometry
         for v in build_geometry(parse_config(cfg_dict))["volumes"]:
-            if v["kind"] in ("pad", "divider"):
+            if v["kind"] in ("pad", "divider", "barrier"):
                 fig.add_shape(type="rect", x0=v["center"][0] - v["half"][0], x1=v["center"][0] + v["half"][0],
                               y0=v["center"][1] - v["half"][1], y1=v["center"][1] + v["half"][1],
                               line=dict(color="#f2b134" if v["kind"] == "pad" else "#636363"))
+            elif v["kind"] == "sipm":  # as built: correct for every face
+                fig.add_shape(type="rect", x0=v["center"][0] - v["half"][0], x1=v["center"][0] + v["half"][0],
+                              y0=v["center"][1] - v["half"][1], y1=v["center"][1] + v["half"][1], line=dict(color="#d1495b"))
     except Exception:
         pass
-    for x, y in cfg_dict["sipm"]["positions"]:
-        hx, hy = cfg_dict["sipm"]["size"][0] / 2, cfg_dict["sipm"]["size"][1] / 2
-        fig.add_shape(type="rect", x0=x - hx, x1=x + hx, y0=y - hy, y1=y + hy, line=dict(color="#d1495b"))
     src = cfg_dict["source"]
     if src["type"] == "beam":
         fig.add_trace(go.Scatter(x=[src["hit"][0]], y=[src["hit"][1]], mode="markers", hoverinfo="skip",
@@ -188,7 +196,7 @@ def _designs_tab() -> None:
         st.info("The design study has not been run. In a terminal: `python -m bl4s design-study` (about 25 minutes).")
         return
     ranking, runs, images = study
-    st.caption("Designs A-E, 1 GeV muon beam on a grid of hit positions and cosmic muons. Crosstalk = pe in the other "
+    st.caption("Designs A-F, 1 GeV muon beam on a grid of hit positions and cosmic muons. Crosstalk = pe in the other "
                "SiPM per pe in the hit side's SiPM (mean over the grid, ± statistical error). Ranked by total crosstalk. "
                "Written up in docs/design_study.md.")
     st.dataframe(DS.display_table(ranking, DS.design_titles()), hide_index=True, use_container_width=True)
@@ -326,7 +334,7 @@ def main() -> None:
             ss["last_choice"], ss["design"], ss["last_design"], to_load = str(choice), NO_DESIGN, NO_DESIGN, choice
         designs = S.list_designs()
         design = st.selectbox("Design", [NO_DESIGN] + list(designs), key="design",
-                              help="Preset designs A-E (configs/designs/). Loads the design; every control stays editable.")
+                              help="Preset designs A-F (configs/designs/). Loads the design; every control stays editable.")
         if design != ss.get("last_design"):
             ss["last_design"] = design
             if design != NO_DESIGN:
@@ -339,18 +347,26 @@ def main() -> None:
             _init_state(cfg0)
             ss["loaded"] = str(to_load)
         st.header("Scintillator")
-        c = st.columns(3)
-        c[0].number_input("x (mm)", key="s_slab_x", min_value=0.0, step=1.0)
-        c[1].number_input("y (mm)", key="s_slab_y", min_value=0.0, step=1.0)
-        c[2].number_input("z (mm)", key="s_slab_z", min_value=0.0, step=1.0)
-        st.selectbox("Material", opt["slab_material"] + [m for m in [ss["s_slab_material"]] if m not in opt["slab_material"]], key="s_slab_material")
-        st.header("Segmentation and barrier")
-        c = st.columns(2)
-        c[0].number_input("Segments in x", key="s_nx", min_value=1, step=1)
-        c[1].number_input("Segments in y", key="s_ny", min_value=1, step=1)
-        c = st.columns(2)
-        c[0].number_input("Barrier thickness (mm)", key="s_barrier_thickness", min_value=0.0, step=0.1)
-        c[1].number_input("Air gap per side (mm)", key="s_gap", min_value=0.0, step=0.1)
+        tiled = ss["base"].get("tiles")
+        if tiled:
+            sizes = "; ".join(" x ".join(f"{v:g}" for v in t["size"]) for t in tiled)
+            n_bar = len(ss["base"].get("barriers") or [])
+            st.caption(f"{len(tiled)} separate tiles ({sizes} mm) and {n_bar} barrier box(es). "
+                       "Their sizes and positions are set in the YAML file.")
+            st.header("Barrier")
+        else:
+            c = st.columns(3)
+            c[0].number_input("x (mm)", key="s_slab_x", min_value=0.0, step=1.0)
+            c[1].number_input("y (mm)", key="s_slab_y", min_value=0.0, step=1.0)
+            c[2].number_input("z (mm)", key="s_slab_z", min_value=0.0, step=1.0)
+            st.selectbox("Material", opt["slab_material"] + [m for m in [ss["s_slab_material"]] if m not in opt["slab_material"]], key="s_slab_material")
+            st.header("Segmentation and barrier")
+            c = st.columns(2)
+            c[0].number_input("Segments in x", key="s_nx", min_value=1, step=1)
+            c[1].number_input("Segments in y", key="s_ny", min_value=1, step=1)
+            c = st.columns(2)
+            c[0].number_input("Barrier thickness (mm)", key="s_barrier_thickness", min_value=0.0, step=0.1)
+            c[1].number_input("Air gap per side (mm)", key="s_gap", min_value=0.0, step=0.1)
         st.selectbox("Wrapping / barrier preset", opt["barrier_preset"], key="s_barrier_preset")
         st.header("Coupling and SiPM")
         media = S.coupling_media()

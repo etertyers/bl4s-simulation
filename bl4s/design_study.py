@@ -1,4 +1,4 @@
-"""Design study (checkpoint 16): designs A-E under cosmic muons and a beam on a grid of hit positions.
+"""Design study (checkpoint 16; F added in 19): designs A-F under cosmic muons and a beam on a grid of hit positions.
 
 Metric definitions (the same for every design, so unsegmented and segmented tiles can be compared):
 - A hit belongs to a *side*: the SiPM channel it is meant for. Segmented tile: the segment that was hit (from the sim);
@@ -34,16 +34,29 @@ GRID_Y = [0.0, 10.0, 20.0]
 COMPONENTS = ["optical", "particle", "sipm", "total"]
 
 
-def design_files() -> dict:
-    """{'A': path, ...} from configs/designs/design_<letter>_*.yaml."""
-    out = {p.stem.split("_")[1].upper(): p for p in sorted(DESIGN_DIR.glob("design_*.yaml"))}
+def design_files(directory: Path = DESIGN_DIR) -> dict:
+    """{'A': path, ...} from design_<letter>_*.yaml and <LETTER>.yaml in configs/designs/, in letter order."""
+    out = {p.stem.split("_")[1].upper(): p for p in Path(directory).glob("design_*.yaml")}
+    out.update({p.stem: p for p in Path(directory).glob("[A-Z].yaml")})
+    out = dict(sorted(out.items()))
     if not out:
         raise ConfigError(f"no design presets in {DESIGN_DIR}")
     return out
 
 
+def design_name(path: Path) -> str:
+    """Short name: from the file name (design_a_shared_pad -> 'shared pad'), else from the first comment line of
+    <LETTER>.yaml ('# Design F: two tiles, ...' -> 'two tiles')."""
+    if path.stem.startswith("design_"):
+        return " ".join(path.stem.split("_")[2:])
+    first = path.read_text().splitlines()[0]
+    if ": " not in first or not first.startswith("# Design "):
+        raise ConfigError(f"{path}: the first line must be '# Design {path.stem}: short name, ...'")
+    return first.split(": ", 1)[1].split(",")[0].split(".")[0].strip()
+
+
 def design_title(letter: str, path: Path) -> str:
-    return f"{letter}: " + " ".join(path.stem.split("_")[2:])
+    return f"{letter}: {design_name(path)}"
 
 
 def _entry_x_y(prim: dict, half: tuple, zlo: float) -> tuple:
@@ -64,10 +77,12 @@ def hit_sides(cfg, geometry: dict, events: dict, prim: dict) -> dict:
     """event_id -> side (index of the SiPM the hit is meant for), for events that deposited energy in the slab."""
     sipm = sorted((v for v in geometry["volumes"] if v["kind"] == "sipm"), key=lambda v: v["sipm_index"])
     seg_of = sipm_segments(geometry)
-    segmented = cfg.segmentation.nx * cfg.segmentation.ny > 1
-    sx, sy, sz = cfg.slab.size
-    ex, ey = _entry_x_y(prim, (sx / 2, sy / 2), -sz)
-    ent = {int(e): (x, y) for e, x, y in zip(prim["event_id"], ex, ey)}
+    segmented = cfg.n_segments > 1
+    ent = {}
+    if not segmented:
+        sx, sy, sz = (h - l for l, h in zip(*cfg.bounds()))
+        ex, ey = _entry_x_y(prim, (sx / 2, sy / 2), -sz)
+        ent = {int(e): (x, y) for e, x, y in zip(prim["event_id"], ex, ey)}
     out = {}
     for e, edep, seg in zip(events["event_id"], events["edep_MeV"], events["hit_segment"]):
         if edep <= 0:
@@ -103,7 +118,7 @@ def run_metrics(run_dir, seed: int = 1) -> list:
     side = hit_sides(cfg, geometry, events, prim)
     ids = np.sort(events["event_id"])
     ev_side = np.array([side.get(int(e), -1) for e in ids])
-    segmented = cfg.segmentation.nx * cfg.segmentation.ny > 1
+    segmented = cfg.n_segments > 1
     ph = dict(photons)
     if segmented:
         seg_of = sipm_segments(geometry)
@@ -143,6 +158,29 @@ def run_metrics(run_dir, seed: int = 1) -> list:
 
 # ---- running the study -----------------------------------------------------------------------------------------
 
+def beam_grid(cfg, grid_x=GRID_X, grid_y=GRID_Y) -> list:
+    """Hit positions of one design. GRID_X is written for one 50 mm slab (distance from the middle of 0..25 mm). On
+    separate tiles the same relative positions are used across each half: x -> sign(x) (gap/2 + |x| width/25), where
+    width is a tile's width in x and gap the space between the two tiles. y is unchanged."""
+    if cfg.tiles is None:
+        return [(x, y) for y in grid_y for x in grid_x]
+    boxes = sorted(cfg.tile_boxes())
+    if len(boxes) != 2 or abs(boxes[0][1][0] + boxes[1][0][0]) > 1e-3:
+        raise ConfigError("design study: the beam grid for `tiles` expects two tiles mirrored about x = 0")
+    half_gap, width = boxes[1][0][0], boxes[1][1][0] - boxes[1][0][0]
+    return [(round(float(np.sign(x)) * (half_gap + abs(x) * width / 25.0), 3), y) for y in grid_y for x in grid_x]
+
+
+def cosmic_source(cfg) -> dict:
+    """Cosmic muons from a plane at z = 50 mm reaching at least 15 mm past the scintillator, never under 40 mm half size
+    (40 x 40 mm for the 50 mm tile of designs A-E)."""
+    lo, hi = cfg.bounds()
+    half = [max(40.0, round(max(-lo[a], hi[a]) + 15.0, 1)) for a in (0, 1)]
+    half = [int(h) if h == int(h) else h for h in half]  # keeps run keys of the site cache unchanged for A-E
+    return {"type": "cosmic", "particle": "mu-", "plane_z": 50, "plane_half_size": half, "max_zenith_deg": 90,
+            "energy_min_MeV": 100, "energy_max_MeV": 100000}
+
+
 def _write_cfg(base: dict, path: Path, source: dict, events: int, seed: int) -> Path:
     d = copy.deepcopy(base)
     d["source"], d["run"] = source, {**d["run"], "events": events, "seed": seed}
@@ -165,15 +203,15 @@ def run_study(beam_events: int = 100, cosmic_events: int = 1500, grid_x=GRID_X, 
         base = yaml.safe_load(path.read_text())
         if threads:
             base["run"]["threads"] = threads
-        pts = [("beam", x, y) for y in grid_y for x in grid_x] + [("cosmic", None, None)]
+        parsed = parse_config(base)
+        pts = [("beam", x, y) for x, y in beam_grid(parsed, grid_x, grid_y)] + [("cosmic", None, None)]
         for k, (kind, x, y) in enumerate(pts):
             if kind == "beam":
                 src = copy.deepcopy(base["source"])
                 src.update(type="beam", hit=[x, y])
                 ev = beam_events
             else:
-                src = {"type": "cosmic", "particle": "mu-", "plane_z": 50, "plane_half_size": [40, 40], "max_zenith_deg": 90,
-                       "energy_min_MeV": 100, "energy_max_MeV": 100000}
+                src = cosmic_source(parsed)
                 ev = cosmic_events
             name = f"{letter}_{kind}" + (f"_{x:+.0f}_{y:+.0f}" if kind == "beam" else "")
             cfgp = _write_cfg(base, work / "cfg" / f"{name}.yaml", src, ev, 1000 + k)
@@ -227,6 +265,15 @@ def save_ranking(runs: pd.DataFrame, out: Path = OUT_DIR) -> pd.DataFrame:
 
 # ---- plots -----------------------------------------------------------------------------------------------------
 COMP_COLORS = {"optical": "#d95f02", "particle": "#7570b3", "sipm": "#1b9e77"}
+
+
+def _cell_edges(c) -> np.ndarray:
+    """Edges of the map cells around the grid coordinates c (midpoints; a single value gets a 4 mm cell)."""
+    c = np.asarray(c, float)
+    if len(c) == 1:
+        return np.array([c[0] - 2.0, c[0] + 2.0])
+    mid = (c[:-1] + c[1:]) / 2
+    return np.concatenate([[c[0] - (mid[0] - c[0])], mid, [c[-1] + (c[-1] - mid[-1])]])
 
 
 def make_plots(runs: pd.DataFrame, ranking: pd.DataFrame, out: Path = OUT_DIR, titles: dict | None = None) -> list:
@@ -304,23 +351,23 @@ def make_plots(runs: pd.DataFrame, ranking: pd.DataFrame, out: Path = OUT_DIR, t
     axes[1].set_ylabel("hit side's pe per MeV", color=INK2)
     for ax in axes:
         ax.set_xlabel("beam hit x (mm), y = 0", color=INK2)
-    axes[0].legend(frameon=False, ncol=5, fontsize=8.5, labelcolor=INK2)
+    axes[0].legend(frameon=False, ncol=3, fontsize=8.5, labelcolor=INK2)
     axes[0].set_title("Crosstalk vs hit position", loc="left", fontsize=10.5, color=INK)
     axes[1].set_title("Light collection vs hit position", loc="left", fontsize=10.5, color=INK)
     finish(fig, "vs_hit_position.png")
 
     # 4. map of the hit side's pe/MeV on the grid, one panel per design
     bb = runs[runs.source == "beam"]
-    xs, ys = sorted(bb.x.unique()), sorted(bb.y.unique())
+    ys = sorted(bb.y.unique())
     fig, axes = plt.subplots(1, len(order), figsize=(2.6 * len(order), 3.2), facecolor=SURFACE, sharey=True)
     vmax = bb.pe_per_MeV_side.max()
     for ax, d in zip(np.atleast_1d(axes), order):
         g = bb[bb.design == d]
+        xs = sorted(g.x.unique())  # separate tiles use their own x positions
         z = np.full((len(ys), len(xs)), np.nan)
         for _, rr in g.iterrows():
             z[ys.index(rr.y), xs.index(rr.x)] = rr.pe_per_MeV_side
-        im = ax.imshow(z, origin="lower", vmin=0, vmax=vmax, cmap="viridis", aspect="auto",
-                       extent=[min(xs) - 2, max(xs) + 2, min(ys) - 5, max(ys) + 5])
+        im = ax.pcolormesh(_cell_edges(xs), _cell_edges(ys), z, vmin=0, vmax=vmax, cmap="viridis")
         ax.set_title(d, color=INK, fontsize=10)
         ax.set_xlabel("x (mm)", color=INK2)
     np.atleast_1d(axes)[0].set_ylabel("y (mm)", color=INK2)

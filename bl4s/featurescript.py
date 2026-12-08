@@ -54,6 +54,9 @@ def build_featurescript(cfg, config_name: str) -> str:
     vols = build_geometry(cfg)["volumes"]
     if any("mesh" in v for v in vols):
         raise ConfigError("export-featurescript: configs with mesh parts are not exported (the meshes are already CAD files)")
+    if cfg.tiles is not None or cfg.barriers or not cfg.on_slab_top():
+        raise ConfigError("export-featurescript: only for one slab with pads and SiPMs on top; configs with tiles, "
+                          "independent barriers or other faces can be exported with export-step")
     labels = part_labels(vols)
     P = _Params()
     consts: list = []  # derived (name, expression), evaluated in order after the parameter consts

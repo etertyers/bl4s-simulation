@@ -61,11 +61,14 @@ def _spacing_of(sipm: dict):
 def state_from_config(cfg: Config) -> dict:
     d = cfg.model_dump(mode="json")
     src = d["source"]
-    st = {
+    slab = {} if d["slab"] is None else {  # separate tiles have no slab or segmentation controls
         "slab_x": d["slab"]["size"][0], "slab_y": d["slab"]["size"][1], "slab_z": d["slab"]["size"][2],
         "slab_material": d["slab"]["material"],
         "nx": d["segmentation"]["nx"], "ny": d["segmentation"]["ny"],
         "barrier_thickness": d["segmentation"]["barrier_thickness"], "gap": d["segmentation"]["gap"],
+    }
+    st = {
+        **slab,
         "barrier_preset": d["surfaces"]["barrier"],
         "coupling_medium": _medium_of(d["coupling"]),
         "coupling_index": d["coupling"]["index"], "coupling_thickness": d["coupling"]["thickness"],
@@ -73,7 +76,8 @@ def state_from_config(cfg: Config) -> dict:
         "source_type": src["type"], "particle": src["particle"],
         "events": d["run"]["events"], "pic_events": len(d["pictures"]["events"]), "photon_sample": d["pictures"]["photon_sample"], "seed": d["run"]["seed"], "threads": d["run"]["threads"],
     }
-    st["sipm_spacing"] = _spacing_of(d["sipm"])
+    # the spacing control moves SiPMs along the top of a slab; other layouts have fixed pads under each SiPM
+    st["sipm_spacing"] = _spacing_of(d["sipm"]) if d["slab"] is not None else None
     st["divider_type"] = d["dividers"][0]["type"] if d.get("dividers") else None
     if src["type"] == "beam":
         st["energy_kind"] = "momentum" if src["momentum_MeV"] is not None else "kinetic"
@@ -92,14 +96,18 @@ def state_from_config(cfg: Config) -> dict:
 def build_config_dict(state: dict, base: dict) -> dict:
     """Apply a control state onto a base config dict (as from Config.model_dump(mode='json'))."""
     d = copy.deepcopy(base)
-    d["slab"]["size"] = [state["slab_x"], state["slab_y"], state["slab_z"]]
-    d["slab"]["material"] = state["slab_material"]
     seg = d["segmentation"]
-    seg.update(nx=state["nx"], ny=state["ny"], barrier_thickness=state["barrier_thickness"], gap=state["gap"])
+    if d.get("slab") is not None:
+        d["slab"]["size"] = [state["slab_x"], state["slab_y"], state["slab_z"]]
+        d["slab"]["material"] = state["slab_material"]
+        seg.update(nx=state["nx"], ny=state["ny"], barrier_thickness=state["barrier_thickness"], gap=state["gap"])
     if state["barrier_preset"] != d["surfaces"]["barrier"]:
         d["surfaces"]["barrier"] = state["barrier_preset"]
         if (DATA_DIR / "materials" / f"{state['barrier_preset']}.yaml").is_file():
-            seg["barrier_material"] = state["barrier_preset"]
+            if d.get("slab") is not None:
+                seg["barrier_material"] = state["barrier_preset"]
+            for b in d.get("barriers") or []:
+                b["material"] = state["barrier_preset"]
     if state["coupling_medium"] == "custom":
         d["coupling"].update(index=state["coupling_index"], thickness=state["coupling_thickness"])
     elif state["coupling_medium"] != _medium_of(d["coupling"]):  # a different preset than the base: apply it
@@ -196,12 +204,10 @@ DESIGN_DIR = CONFIG_DIR / "designs"
 
 
 def list_designs(directory: Path = DESIGN_DIR) -> dict:
-    """Preset designs A-E: {label: path}, e.g. 'A: shared pad' -> configs/designs/design_a_shared_pad.yaml."""
-    out = {}
-    for p in sorted(Path(directory).glob("design_*.yaml")):
-        letter, *rest = p.stem.removeprefix("design_").split("_")
-        out[f"{letter.upper()}: {' '.join(rest)}"] = p
-    return out
+    """Preset designs A-F: {label: path}, e.g. 'A: shared pad' -> configs/designs/design_a_shared_pad.yaml."""
+    from bl4s.design_study import design_files, design_title
+
+    return {design_title(k, p): p for k, p in design_files(directory).items()}
 
 
 def load_preset(path: Path):

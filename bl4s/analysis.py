@@ -34,11 +34,15 @@ def load_run_config(run_dir) -> Config:
 
 
 def sipm_segments(geometry: dict) -> list[int]:
-    """Segment index under each SiPM centre (nearest segment centre if it sits over a barrier)."""
+    """Segment each SiPM reads: the tile it is mounted on (`tiles` configs), else the segment under its centre (nearest
+    segment centre if it sits over a barrier)."""
     segs = [v for v in geometry["volumes"] if v["kind"] == "segment"]
     sipms = sorted((v for v in geometry["volumes"] if v["kind"] == "sipm"), key=lambda v: v["sipm_index"])
     out = []
     for s in sipms:
+        if "host_segment" in s:
+            out.append(int(s["host_segment"]))
+            continue
         x, y = s["center"][0], s["center"][1]
         inside = [g for g in segs if all(abs(s["center"][a] - g["center"][a]) <= g["half"][a] + 1e-9 for a in (0, 1))]
         g = inside[0] if inside else min(segs, key=lambda g: (g["center"][0] - x) ** 2 + (g["center"][1] - y) ** 2)
